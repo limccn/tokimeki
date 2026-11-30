@@ -13,7 +13,12 @@ export interface DisplayCapabilityOptions {
   readonly fixed?: { readonly cols: number; readonly rows: number };
   readonly logPanel?: boolean;
   readonly terminalQueries?: "host";
-  /** Advertise `display.resize = 1`: rebuild the fixed grid on `display-size`. */
+  /**
+   * Advertise `display.resize = 1`: the client tolerates a host `display-size`
+   * (rebuilding its fixed grid when it has one, or ignoring the message when
+   * it renders no local viewport), so the relay does not retire it on a grid
+   * change.
+   */
   readonly resize?: boolean;
 }
 
@@ -56,8 +61,9 @@ export function hostAnswersTerminalQueries(capabilities: Capabilities | undefine
 }
 
 /**
- * True when a peer can rebuild its fixed grid after a host `display-size`
- * message (v1.8 additive `display.resize = 1` capability).
+ * True when a peer advertised `display.resize = 1`: it either rebuilds its
+ * fixed grid from a host `display-size` message or ignores the message because
+ * it renders no local fixed viewport.
  */
 export function supportsDisplayResize(capabilities: Capabilities | undefined): boolean {
   return capabilities?.display?.resize === 1;

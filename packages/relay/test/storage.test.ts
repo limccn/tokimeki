@@ -7,12 +7,14 @@ import {
   clearAuthFailure,
   ensureAuthFailureSchema,
   ensureRelaySchema,
+  initializeSessionDisplayGrid,
   insertSessionMetadata,
   loadAuthFailure,
   loadSessionMetadata,
   recordAuthFailure,
   setAbsoluteDeadline,
   setRelayBytes,
+  setSessionDisplayGrid,
 } from "../src/storage.js";
 
 describe("session_meta namespace migration", () => {
@@ -92,6 +94,8 @@ describe("session_meta namespace migration", () => {
       sessionId: "legacy-fallback",
       hostTokenHash: "hash",
       namespaceId: null,
+      displayCols: null,
+      displayRows: null,
     });
   });
 
@@ -111,6 +115,8 @@ describe("session_meta namespace migration", () => {
         namespaceId: "team-a",
         absoluteDeadline: 1_000,
         relayBytes: 42,
+        displayCols: 120,
+        displayRows: 40,
       });
       return loadSessionMetadata(sql);
     });
@@ -118,6 +124,8 @@ describe("session_meta namespace migration", () => {
     expect(result?.sessionId).toBe("team-a.desk");
     expect(result?.absoluteDeadline).toBe(1_000);
     expect(result?.relayBytes).toBe(42);
+    expect(result?.displayCols).toBe(120);
+    expect(result?.displayRows).toBe(40);
   });
 
   it("adds quota columns to a namespaced table and defaults legacy values", async () => {
@@ -156,13 +164,21 @@ describe("session_meta namespace migration", () => {
     });
 
     expect(result.columns).toEqual(
-      expect.arrayContaining(["absolute_deadline", "relay_bytes", "namespace_id"]),
+      expect.arrayContaining([
+        "absolute_deadline",
+        "relay_bytes",
+        "namespace_id",
+        "display_cols",
+        "display_rows",
+      ]),
     );
     expect(result.meta).toMatchObject({
       sessionId: "team-a.legacy-quota",
       namespaceId: "team-a",
       absoluteDeadline: null,
       relayBytes: 0,
+      displayCols: null,
+      displayRows: null,
     });
   });
 
@@ -196,6 +212,8 @@ describe("session_meta namespace migration", () => {
       namespaceId: "team-b",
       absoluteDeadline: null,
       relayBytes: 0,
+      displayCols: null,
+      displayRows: null,
     });
   });
 
@@ -215,6 +233,8 @@ describe("session_meta namespace migration", () => {
         namespaceId: null,
         absoluteDeadline: null,
         relayBytes: 0,
+        displayCols: null,
+        displayRows: null,
       });
       setAbsoluteDeadline(sql, 5_000);
       setRelayBytes(sql, 1_048_576);
@@ -227,6 +247,41 @@ describe("session_meta namespace migration", () => {
     expect(result.updated?.absoluteDeadline).toBe(5_000);
     expect(result.updated?.relayBytes).toBe(1_048_576);
     expect(result.cleared?.absoluteDeadline).toBeNull();
+  });
+
+  it("seeds the display grid once and updates it on later announcements", async () => {
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName("storage-display-grid"));
+    const result = await runInDurableObject(stub, async (_instance, state) => {
+      const sql = state.storage.sql;
+      ensureRelaySchema(sql);
+      insertSessionMetadata(sql, {
+        sessionId: "grid",
+        createdAt: 10,
+        lastActivityAt: 20,
+        hostTokenHash: "hash",
+        sessionTtlSeconds: 30,
+        maxClients: 3,
+        hostOfflineDeadline: null,
+        namespaceId: null,
+        absoluteDeadline: null,
+        relayBytes: 0,
+        displayCols: null,
+        displayRows: null,
+      });
+      initializeSessionDisplayGrid(sql, 120, 40);
+      const seeded = loadSessionMetadata(sql);
+      // A reconnect hello must not reset the announced grid.
+      initializeSessionDisplayGrid(sql, 132, 43);
+      const afterReinit = loadSessionMetadata(sql);
+      // A real display-size announcement rewrites it.
+      setSessionDisplayGrid(sql, 160, 48);
+      const updated = loadSessionMetadata(sql);
+      return { seeded, afterReinit, updated };
+    });
+
+    expect(result.seeded).toMatchObject({ displayCols: 120, displayRows: 40 });
+    expect(result.afterReinit).toMatchObject({ displayCols: 120, displayRows: 40 });
+    expect(result.updated).toMatchObject({ displayCols: 160, displayRows: 48 });
   });
 });
 

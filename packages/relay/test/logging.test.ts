@@ -24,4 +24,31 @@ describe("relay logger allowlist", () => {
       spy.mockRestore();
     }
   });
+
+  it("keeps display-size aggregate diagnostics but drops payload fields", () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      createLogger({ TOKIMEKI_LOG_LEVEL: "info" }).info("display_size_updated", {
+        sessionId: "sess-1",
+        cols: 132,
+        rows: 43,
+        changed: true,
+        clientCount: 2,
+        closedCount: 1,
+        payload: "must-not-appear",
+      });
+      const line = JSON.parse(String(spy.mock.calls[0]?.[0])) as Record<string, unknown>;
+      expect(line).toMatchObject({
+        sessionId: "sess-1",
+        cols: 132,
+        rows: 43,
+        changed: true,
+        clientCount: 2,
+        closedCount: 1,
+      });
+      expect(line.payload).toBeUndefined();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

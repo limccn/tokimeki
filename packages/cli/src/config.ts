@@ -103,7 +103,7 @@ export interface HostConfig extends CommonConfig {
   readonly windowSize: TerminalSize;
   /** Commands that opt into the fixed TUI window when `windowMode=tui`. */
   readonly windowTuiCommands: ReadonlySet<string>;
-  /** Debug log-ring capacity (corner log area / full-screen log view); 0 disables. */
+  /** Debug log-ring capacity (F12 banner debug log page); 0 disables. */
   readonly logViewRows: number;
   /** Local key that opens the connection menu. */
   readonly inviteKey: InviteKey;
@@ -130,7 +130,7 @@ export interface AttachConfig extends CommonConfig {
   readonly sessionToken: string;
   /** Local key that opens the connection menu. */
   readonly inviteKey: InviteKey;
-  /** Debug log-ring capacity (corner log area / full-screen log view); 0 disables. */
+  /** Debug log-ring capacity (F12 banner debug log page); 0 disables. */
   readonly logViewRows: number;
 }
 
@@ -519,9 +519,10 @@ function parseWindowMode(env: NodeJS.ProcessEnv): WindowMode {
 /**
  * Debug log-ring capacity.
  *
- * `TOKIMEKI_LOG_VIEW_ROWS` is the v1.4 key (default 200, max 2000, 0 disables).
- * The retired `TOKIMEKI_LOG_PANEL_ROWS` is still parsed as a compatibility
- * fallback when the new key is unset; it no longer affects layout.
+ * `TOKIMEKI_LOG_VIEW_ROWS` is the v1.4 key (default 200, max 2000, 0 disables);
+ * it now caps the F12 banner debug log page. The retired
+ * `TOKIMEKI_LOG_PANEL_ROWS` is still parsed as a compatibility fallback when
+ * the new key is unset; it no longer affects layout.
  */
 function parseLogViewRows(env: NodeJS.ProcessEnv, warnings: string[]): number {
   const viewRaw = optionalEnv(env, "TOKIMEKI_LOG_VIEW_ROWS");

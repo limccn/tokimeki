@@ -72,7 +72,12 @@ import { TUNNEL_FEC_OUTPUT_PAYLOAD_MAX_BYTES } from "../transport/tunnel/fec.js"
 import { TunnelTransport } from "../transport/tunnel/tunnel-transport.js";
 import type { Transport } from "../transport/types.js";
 import { resolveWindowMode } from "../window-policy.js";
-import { resolveDisplayResizeGate } from "./display-resize.js";
+import {
+  formatDisplayResizeApplied,
+  formatDisplayResizeCurrent,
+  formatDisplayResizePending,
+  resolveDisplayResizeGate,
+} from "./display-resize.js";
 import { HostPty, type PtyExitInfo } from "./host-pty.js";
 import { buildPtyCommand } from "./pty-command.js";
 import {
@@ -286,12 +291,17 @@ class HostSession {
   readonly #viewportEnabled: boolean;
   /** Session-scoped pinned size chosen from the connection menu. */
   #menuPinnedSize: TerminalSize | null = null;
+  /**
+   * Shared with the local viewport so the resize editor always opens on the
+   * current PTY size; the viewport writes `hint` with the in-page result.
+   */
   readonly #menuResizeState: {
     cols: number;
     rows: number;
     policy: string;
+    fixed: boolean;
     hint?: string;
-  } = { cols: 80, rows: 24, policy: "latest" };
+  } = { cols: 80, rows: 24, policy: "latest", fixed: false };
 
   readonly #viewers = new Set<string>();
   /**
@@ -382,6 +392,7 @@ class HostSession {
         command,
         platform: this.#platform,
       }) === "on";
+    this.#menuResizeState.fixed = this.#fixedGeometryEnabled;
     this.#viewportEnabled = this.#fixedGeometryEnabled && this.#stdout.isTTY === true;
     this.#finishedPromise = new Promise<number>((resolve) => {
       this.#resolveFinished = resolve;
@@ -510,11 +521,7 @@ class HostSession {
       : this.#pty === null
         ? this.#config.windowSize
         : { cols: this.#pty.cols, rows: this.#pty.rows };
-    const displayResizeGate = this.#fixedGeometryEnabled ? this.#displayResizeGate() : null;
-    // The resize editor opens whenever the item exists; a blocked gate is shown
-    // inside the editor so the reason is visible before pressing Enter.
-    this.#menuResizeState.hint =
-      displayResizeGate !== null && !displayResizeGate.ok ? displayResizeGate.reason : undefined;
+    const policy = this.#fixedGeometryEnabled ? "fixed" : this.#config.resizePolicy;
     const lines = [
       `relay: ${this.#config.relayUrl}`,
       ...(this.#config.namespace === null ? [] : [`namespace: ${this.#config.namespace}`]),
@@ -522,14 +529,7 @@ class HostSession {
       `session token (viewer capability): ${token}`,
       `viewers: ${this.#viewers.size}   listeners: ${this.#listeners.size}`,
       `transport: ${this.#transportLabel()}   relay: ${this.#relayState}`,
-      `window: ${window.cols}x${window.rows} (${this.#config.resizePolicy})`,
-      ...(displayResizeGate === null
-        ? []
-        : [
-            displayResizeGate.ok
-              ? "fixed window: live resize available"
-              : `fixed window: live resize blocked (${displayResizeGate.reason})`,
-          ]),
+      `window: ${window.cols}x${window.rows} (${policy})`,
       ...(this.#hostedInviteUrl === null ? [] : ["anonymous invite URL: available"]),
     ];
     const items = [
@@ -540,7 +540,7 @@ class HostSession {
         ? []
         : [{ id: "copy-invite", label: "Copy anonymous invite URL (OSC 52)" }]),
       ...(this.#config.logLevel === "debug" && this.#config.logViewRows > 0
-        ? [{ id: "open-logs", label: "Open log view (F11)" }]
+        ? [{ id: "debug-log", label: "Debug log" }]
         : []),
       { id: "resize", label: "Resize hosted window" },
     ];
@@ -555,8 +555,9 @@ class HostSession {
 
   /**
    * Apply a window size chosen from the F12 menu through the existing resize
-   * pipeline. Fixed windows update the session-scoped pinned size; `min` may
-   * still be compressed by viewers; `pinned` updates the in-memory pin.
+   * pipeline. A fixed window reports the outcome inside the still-open size
+   * page; legacy clients no longer block the resize because the relay retires
+   * them (close 4000) so they re-attach on the new grid.
    */
   #applyMenuResize(next: TerminalSize): void {
     if (!isTerminalSizeWithinLimits(next.cols, next.rows)) {
@@ -567,6 +568,7 @@ class HostSession {
       const gate = this.#displayResizeGate();
       if (!gate.ok) {
         this.#logger.warn(`fixed-window resize blocked: ${gate.reason}`);
+        this.#viewport?.setMenuResizeResult(gate.reason);
         return;
       }
       this.#requestFixedDisplayResize(next);
@@ -585,7 +587,12 @@ class HostSession {
     }
   }
 
-  /** Current fixed-grid live-resize gate (relay + every viewer/listener). */
+  /**
+   * Current fixed-grid live-resize gate. Connected clients only contribute
+   * best-effort counts; the relay decides whether a client accepts
+   * `display-size` (rebuild in place, or ignore it without a fixed viewport)
+   * or is retired with close 4000.
+   */
   #displayResizeGate(): ReturnType<typeof resolveDisplayResizeGate> {
     return resolveDisplayResizeGate({
       fixedGeometryEnabled: this.#fixedGeometryEnabled,
@@ -595,6 +602,7 @@ class HostSession {
     });
   }
 
+  /** Viewer/listener `display.resize` support; used only for menu counts. */
   #displayResizeClients(): Array<{ clientId: string; supported: boolean }> {
     const clients: Array<{ clientId: string; supported: boolean }> = [];
     for (const clientId of this.#viewers) {
@@ -619,6 +627,7 @@ class HostSession {
       this.#logger.info(
         `fixed display resize ${next.cols}x${next.rows} deferred until the current snapshot completes`,
       );
+      this.#viewport?.setMenuResizeResult(formatDisplayResizePending(next));
       return;
     }
     this.#applyFixedDisplayResize(next);
@@ -626,11 +635,12 @@ class HostSession {
 
   #applyFixedDisplayResize(next: TerminalSize): void {
     if (this.#closing) return;
-    // Re-check after a deferral: a legacy client may have joined meanwhile.
+    // Re-check after a deferral: the relay can reconnect while the action waits.
     const gate = this.#displayResizeGate();
     if (!gate.ok) {
       this.#pendingDisplayResize = null;
       this.#logger.warn(`fixed-window resize blocked: ${gate.reason}`);
+      this.#viewport?.setMenuResizeResult(gate.reason);
       return;
     }
     const pty = this.#pty;
@@ -641,6 +651,7 @@ class HostSession {
       pty.rows === next.rows
     ) {
       this.#pendingDisplayResize = null;
+      this.#viewport?.setMenuResizeResult(formatDisplayResizeCurrent(next));
       return;
     }
     this.#pendingDisplayResize = null;
@@ -674,6 +685,15 @@ class HostSession {
     this.#logger.info(
       `fixed display resize applied ${next.cols}x${next.rows} ` +
         `(viewers=${this.#viewers.size}, listeners=${this.#listeners.size})`,
+    );
+    // The relay closes undeclared viewer/listener sockets with 4000 right after
+    // this message; declared clients rebuild in place from `display-size` (or
+    // ignore it when they render no fixed viewport).
+    this.#viewport?.setMenuResizeResult(
+      formatDisplayResizeApplied(next, {
+        liveClients: gate.liveClients,
+        reconnectingClients: gate.reconnectingClients,
+      }),
     );
   }
 
@@ -957,10 +977,10 @@ class HostSession {
       }
     }
     if (this.#fixedGeometryEnabled && this.#relaySupportsDisplayResize) {
-      // A live resize can be applied while the relay socket reconnects. The
-      // dialog below is a no-op for clients already on this grid and repairs
-      // any client that missed the earlier update; the relay filters clients
-      // that never advertised display.resize.
+      // A live resize can be applied while the relay socket reconnects. This
+      // same-size repair is a no-op for clients already on this grid and does
+      // not evict legacy clients: the relay only retires clients that cannot
+      // rebuild the grid when `display.fixed` actually changes.
       this.#client?.sendControl({
         v: PROTOCOL_VERSION,
         type: "display-size",

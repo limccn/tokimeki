@@ -57,6 +57,7 @@ import {
   clearPasscodeFailures,
   ensureAuthFailureSchema,
   ensureRelaySchema,
+  initializeSessionDisplayGrid,
   insertSessionMetadata,
   loadAuthFailure,
   loadHostExit,
@@ -70,6 +71,7 @@ import {
   setAbsoluteDeadline,
   setHostOfflineDeadline,
   setRelayBytes,
+  setSessionDisplayGrid,
   updateLastActivity,
 } from "./storage.js";
 import { issueIceConfig, stunOnlyIceConfig } from "./turn.js";
@@ -242,6 +244,13 @@ interface ActiveAttachment {
    * client-count calculations until their close event is observed.
    */
   superseded?: boolean;
+  /**
+   * Set when the relay retires this socket itself (a fixed-grid change evicts a
+   * client that cannot rebuild the grid). Retired sockets are excluded from
+   * routing, welcome, presence, and capacity immediately, even before the
+   * runtime drops the socket, and `webSocketClose` must not re-announce them.
+   */
+  retired?: boolean;
   /** Last resize forwarded to the host; used for per-viewer throttling. */
   lastResizeAt?: number;
   /** Latest resize received during the throttle window. */
@@ -379,6 +388,8 @@ function readAttachment(ws: WebSocket): SocketAttachment | null {
         pendingAcks: raw.pendingAcks.filter(isPendingAck),
         // Missing on attachments persisted before host reconnection support.
         ...(typeof raw.superseded === "boolean" ? { superseded: raw.superseded } : {}),
+        // Set by relay-initiated eviction (fixed-grid change).
+        ...(typeof raw.retired === "boolean" ? { retired: raw.retired } : {}),
         ...(typeof raw.lastResizeAt === "number" ? { lastResizeAt: raw.lastResizeAt } : {}),
         ...(isRecord(raw.pendingResize) &&
         typeof raw.pendingResize.cols === "number" &&
@@ -627,6 +638,13 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       // A newer authenticated host already replaced this socket. Ignore any
       // frames that were queued before the runtime observed the close so a
       // superseded socket can never route output, signals, or lifecycle events.
+      return;
+    }
+    if (attachment.retired === true) {
+      // The relay retired this socket itself (fixed-grid change) and closed it.
+      // A frame may already be queued before the runtime observes the close;
+      // never let a retired socket route INPUT/ACK/resize/resync/signal or
+      // lifecycle frames after the eviction announcement.
       return;
     }
     // The per-session message rate is enforced only for authenticated active
@@ -1078,6 +1096,7 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
 
     if (role === "host") {
       const maxTtl = sessionMaxTtlSeconds(this.env);
+      const helloFixed = hello.capabilities?.display?.fixed;
       if (latestMeta === null) {
         insertSessionMetadata(this.ctx.storage.sql, {
           sessionId: this.sessionId,
@@ -1090,6 +1109,8 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
           namespaceId: resolvedNamespaceId,
           absoluteDeadline: maxTtl > 0 ? now + maxTtl * 1000 : null,
           relayBytes: 0,
+          displayCols: helloFixed?.cols ?? null,
+          displayRows: helloFixed?.rows ?? null,
         });
         // `INSERT OR IGNORE`: if another first host won the race, verify the
         // persisted hash before this socket becomes an active host.
@@ -1129,6 +1150,13 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       // so a rejected host cannot keep the session alive forever.
       setHostOfflineDeadline(this.ctx.storage.sql, null);
       clearHostExit(this.ctx.storage.sql);
+      // Seed the session's announced grid from the first host hello. A later
+      // hello never overwrites a non-null grid: a same-size reconnect repair
+      // must not evict legacy clients, and a restarted host with a different
+      // fixed size retires them through the matching `display-size` instead.
+      if (helloFixed !== undefined) {
+        initializeSessionDisplayGrid(this.ctx.storage.sql, helloFixed.cols, helloFixed.rows);
+      }
     }
 
     const client = boundedClientDescriptor(hello.client);
@@ -1562,6 +1590,20 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
    * late joiners, including old clients that never see this message) and fans
    * the update out only to viewers/listeners that advertised
    * `display.resize = 1`. Observer/agent clients stay on the control plane.
+   *
+   * When the grid actually changes, viewers/listeners that cannot rebuild it
+   * in place are retired with `slow_consumer` (4000) so they re-attach with
+   * the new `welcome` grid. A same-size repair (host reconnect) evicts nobody.
+   * Change detection compares against the last grid persisted in `session_meta`
+   * (the first host hello that carried `display.fixed`, then every previous
+   * `display-size`), not the host attachment's hello copy: a reconnecting host
+   * rewrites that copy before its repair message, but a restarted host with a
+   * new fixed size must still retire legacy clients.
+   * workerd does not invoke `webSocketClose` for a server-initiated
+   * `ws.close()`, so the eviction explicitly announces one `peer-left` per
+   * retired client and a fresh `presence` to the remaining sockets; `retired`
+   * keeps the departed clients out of that fan-out even before the runtime
+   * drops them.
    */
   private routeDisplaySize(
     ws: WebSocket,
@@ -1576,6 +1618,15 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       this.sendControl(ws, errorMessage("invalid_message", "terminal size exceeds the cell limit"));
       return;
     }
+    const storedMeta = loadSessionMetadata(this.ctx.storage.sql);
+    const previousFixed =
+      storedMeta !== null && storedMeta.displayCols !== null && storedMeta.displayRows !== null
+        ? { cols: storedMeta.displayCols, rows: storedMeta.displayRows }
+        : null;
+    const changed =
+      previousFixed === null ||
+      previousFixed.cols !== message.cols ||
+      previousFixed.rows !== message.rows;
     const display = att.capabilities?.display;
     att.capabilities = {
       ...(att.capabilities ?? {}),
@@ -1585,22 +1636,79 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       },
     };
     this.saveAttachment(ws, att);
-    const targets = this.activeSockets().filter(
-      (socket) =>
-        (socket.att.role === "viewer" || socket.att.role === "listener") &&
-        socket.att.capabilities?.display?.resize === 1,
+    setSessionDisplayGrid(this.ctx.storage.sql, message.cols, message.rows);
+    const viewers = this.activeSockets().filter(
+      (socket) => socket.att.role === "viewer" || socket.att.role === "listener",
     );
+    const targets = viewers.filter((socket) => socket.att.capabilities?.display?.resize === 1);
     this.broadcastTo(targets, {
       v: PROTOCOL_VERSION,
       type: "display-size",
       cols: message.cols,
       rows: message.rows,
     });
+    let closedCount = 0;
+    if (changed) {
+      const evictedClientIds: string[] = [];
+      for (const socket of viewers) {
+        if (socket.att.capabilities?.display?.resize === 1) {
+          continue;
+        }
+        socket.att.retired = true;
+        const resumeHostFlow = socket.att.role === "viewer" && socket.att.paused;
+        if (resumeHostFlow) {
+          // In workerd a server-initiated `ws.close()` does not deliver
+          // `webSocketClose`, so lift the host pause here instead of leaving
+          // it stuck on a viewer that is being retired. Persisting
+          // `paused: false` first keeps a runtime that does deliver the close
+          // event from resuming the host a second time.
+          socket.att.paused = false;
+        }
+        this.saveAttachment(socket.ws, socket.att);
+        if (resumeHostFlow) {
+          this.notifyHostFlow(socket.att.clientId, "resume");
+        }
+        // Avoid `closeWithError` here so each eviction does not add a
+        // `connection_rejected` log line; `display_size_updated` below is the
+        // aggregate record for this fan-out.
+        this.sendControl(
+          socket.ws,
+          errorMessage("slow_consumer", "display grid changed; reconnect to apply the new size"),
+        );
+        try {
+          socket.ws.close(CLOSE_CODES.slowConsumer, "display_size");
+        } catch {
+          // The socket may already be closing.
+        }
+        evictedClientIds.push(socket.att.clientId);
+        closedCount += 1;
+      }
+      if (evictedClientIds.length > 0) {
+        // `activeSockets()` already excludes every retired socket, so the
+        // departing clients never receive their own peer-left/presence even
+        // if the runtime has not dropped them yet.
+        const remaining = this.activeSockets();
+        for (const clientId of evictedClientIds) {
+          this.broadcastTo(remaining, {
+            v: PROTOCOL_VERSION,
+            type: "peer-left",
+            clientId,
+          });
+        }
+        this.broadcastTo(remaining, {
+          v: PROTOCOL_VERSION,
+          type: "presence",
+          clients: this.currentClients(),
+        });
+      }
+    }
     this.logger.info("display_size_updated", {
       sessionId: this.sessionId,
       cols: message.cols,
       rows: message.rows,
+      changed,
       clientCount: targets.length,
+      closedCount,
     });
   }
 
@@ -1647,7 +1755,12 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     const timer = setTimeout(() => {
       this.resizeTimers.delete(ws);
       const attachment = readAttachment(ws);
-      if (attachment === null || attachment.kind !== "active" || attachment.superseded === true) {
+      if (
+        attachment === null ||
+        attachment.kind !== "active" ||
+        attachment.superseded === true ||
+        attachment.retired === true
+      ) {
         return;
       }
       const pending = attachment.pendingResize;
@@ -2224,6 +2337,17 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       });
       return;
     }
+    if (attachment.retired === true) {
+      // The display-size fan-out already announced this departure. Skip the
+      // duplicate peer-left/presence/host-offline broadcasts on any runtime
+      // that does deliver the close event for a server-initiated close.
+      this.logger.debug("retired_socket_closed", {
+        sessionId: this.sessionId,
+        clientId: attachment.clientId,
+        closeCode: code,
+      });
+      return;
+    }
     const now = Date.now();
     const others = this.activeSockets().filter((candidate) => candidate.ws !== ws);
     if (this.purged) {
@@ -2380,7 +2504,12 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
         continue;
       }
       const att = readAttachment(ws);
-      if (att !== null && att.kind === "active" && att.superseded !== true) {
+      if (
+        att !== null &&
+        att.kind === "active" &&
+        att.superseded !== true &&
+        att.retired !== true
+      ) {
         sockets.push({ ws, att });
       }
     }

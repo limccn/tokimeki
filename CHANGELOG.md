@@ -6,6 +6,45 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.10] - 2026-11-30
+
+### Added
+
+- F12 banner debug log page: `d` opens a paged, in-banner log view (PgUp/PgDn,
+  Esc back, F12 closes). It requires `TOKIMEKI_LOG_LEVEL=debug` and
+  `TOKIMEKI_LOG_VIEW_ROWS>0`.
+- Fixed-window size presets `a` (80x24), `b` (120x40), `c` (160x48), and `m`
+  (40x80, phone portrait) in the F12 size editor.
+- In-page fixed-resize results on the still-open size page (`applied <grid> ·
+  N live · M reconnecting`, `already current`, `pending ...`).
+- Relay `display-size` eviction: on an actual fixed-grid change, viewer/listener
+  sockets that did not advertise `display.resize = 1` receive
+  `error{code:"slow_consumer"}` and close `4000` (reason `display_size`) so they
+  re-attach on the new grid instead of blocking the host.
+
+### Changed
+
+- The local host/viewer screen no longer draws the 40x8 corner debug log area
+  or the L-shaped wide-terminal viewport; the TUI fills the rectangle above the
+  status bar.
+- F11 is no longer a local shortcut: with the banner closed its bytes are
+  forwarded to the hosted program, and with the menu/log page/size page open it
+  is consumed.
+- The fixed-grid live-resize gate now requires only an enabled fixed window, a
+  ready relay, and relay `display.resize` support; connected legacy clients no
+  longer block the resize. `TOKIMEKI_WINDOW=off` viewers advertise
+  `display.resize` with empty modes and ignore `display-size`.
+- Fixed Enter keeps the size page open with the result; `latest`/`min`/`pinned`
+  keep the close-then-apply behavior.
+
+### Fixed
+
+- A same-size host reconnect repair sends `display-size` without evicting
+  legacy clients; a restarted host with a new fixed size still evicts them.
+- CLI onboarding accepts TokiAPI `expiresAt` as an ISO-8601 timestamp.
+  `anon-host` and `attach/cli` return that form; a numeric-only check rejected
+  every share-URL attach with `TokiAPI response field expiresAt is invalid`.
+
 ## [0.1.9] - 2026-11-26
 
 Fixed-grid live resize. No change to the existing viewer -> host `resize`
@@ -477,7 +516,10 @@ First public release.
 > P2P-only AEAD/ARQ tunnel; F1.1 added opt-in XOR parity for single-loss
 > recovery. The 0.1.0 limitation above is kept as the release-time record.
 
-[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.7...HEAD
+[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.10...HEAD
+[0.1.10]: https://github.com/limccn/tokimeki/compare/v0.1.9...v0.1.10
+[0.1.9]: https://github.com/limccn/tokimeki/compare/v0.1.8...v0.1.9
+[0.1.8]: https://github.com/limccn/tokimeki/compare/v0.1.7...v0.1.8
 [0.1.7]: https://github.com/limccn/tokimeki/compare/v0.1.6...v0.1.7
 [0.1.6]: https://github.com/limccn/tokimeki/compare/v0.1.5...v0.1.6
 [0.1.5]: https://github.com/limccn/tokimeki/compare/v0.1.4...v0.1.5

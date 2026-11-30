@@ -36,6 +36,8 @@ const ALLOWED_FIELDS = new Set([
   "provider",
   "requestedProvider",
   "clientCount",
+  "closedCount",
+  "changed",
   "socketCount",
   "maxClients",
   "bytes",

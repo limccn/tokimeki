@@ -133,7 +133,7 @@ describe("SessionDurableObject", () => {
     secondViewer.close();
   });
 
-  it("broadcasts display-size from the host only to supporting viewers/listeners", async () => {
+  it("broadcasts display-size to supporting peers and closes legacy ones with 4000", async () => {
     const sessionId = "display-size-update";
     const host = await connectWorker(sessionId, {
       hostToken: MASTER_TOKEN,
@@ -193,6 +193,17 @@ describe("SessionDurableObject", () => {
     );
     await listener.waitForType("welcome");
 
+    const legacyListener = await connectWorker(sessionId, {
+      token: SESSION_TOKEN,
+      listener: true,
+    });
+    legacyListener.send(
+      helloFor(sessionId, "listener", "legacy-listener-1", {
+        capabilities: { display: { modes: ["viewport"] } },
+      }),
+    );
+    await legacyListener.waitForType("welcome");
+
     const observer = await connectDirect(sessionId, { role: "observer" });
     observer.send(
       helloFor(sessionId, "observer", "observer-1", {
@@ -200,6 +211,15 @@ describe("SessionDurableObject", () => {
       }),
     );
     await observer.waitForType("welcome");
+
+    const agent = await connectDirect(sessionId, { role: "agent", token: SESSION_TOKEN });
+    agent.send(helloFor(sessionId, "agent", "agent-1"));
+    await agent.waitForType("welcome");
+
+    // Joining with an old grid does not close anything; only a host
+    // display-size switches unsupported clients over to the reconnect path.
+    expect(legacy.closeInfo).toBeNull();
+    expect(legacyListener.closeInfo).toBeNull();
 
     const tablesBefore = await runInDurableObject(stub, async (_instance: unknown, state) =>
       state.storage.sql
@@ -215,10 +235,63 @@ describe("SessionDurableObject", () => {
     expect(viewerUpdate).toMatchObject({ cols: 132, rows: 43 });
     const listenerUpdate = await listener.waitForType("display-size");
     expect(listenerUpdate).toMatchObject({ cols: 132, rows: 43 });
+
+    // Unsupported viewer/listener stay on the old grid by design, so the
+    // relay closes them with slow-consumer 4000 after fanning out the new
+    // size. The web reconnect contract treats 4000 as "re-attach".
+    const legacyError = await legacy.waitFor(
+      (message) => message.type === "error" && message.code === "slow_consumer",
+    );
+    expect(legacyError.code).toBe("slow_consumer");
+    expect(legacyError.message).toContain("reconnect");
+    const legacyClose = await legacy.waitForClose();
+    expect(legacyClose.code).toBe(4000);
+    expect(legacyClose.reason).toBe("display_size");
+    const legacyListenerClose = await legacyListener.waitForClose();
+    expect(legacyListenerClose.code).toBe(4000);
+    expect(legacyListenerClose.reason).toBe("display_size");
+
     await sleep(100);
     expect(legacy.controls.some((message) => message.type === "display-size")).toBe(false);
+    expect(legacyListener.controls.some((message) => message.type === "display-size")).toBe(false);
+    expect(legacy.controls.some((message) => message.type === "host-exited")).toBe(false);
     expect(observer.controls.some((message) => message.type === "display-size")).toBe(false);
     expect(host.controls.some((message) => message.type === "display-size")).toBe(false);
+    // Host, supporting clients, and the control plane stay connected.
+    expect(viewer.closeInfo).toBeNull();
+    expect(listener.closeInfo).toBeNull();
+    expect(observer.closeInfo).toBeNull();
+    expect(agent.closeInfo).toBeNull();
+
+    // workerd does not deliver webSocketClose for a server-initiated close, so
+    // the relay announces each departure itself.
+    const legacyLeft = await host.waitFor(
+      (message) => message.type === "peer-left" && message.clientId === "legacy-1",
+    );
+    expect(legacyLeft.clientId).toBe("legacy-1");
+    await host.waitFor(
+      (message) => message.type === "peer-left" && message.clientId === "legacy-listener-1",
+    );
+    // The fan-out reaches every remaining socket, not just the host.
+    await viewer.waitFor(
+      (message) => message.type === "peer-left" && message.clientId === "legacy-1",
+    );
+    const prunedPresence = await host.waitFor((message) => {
+      if (message.type !== "presence") {
+        return false;
+      }
+      const ids = (message.clients as Array<{ clientId: string }>).map((client) => client.clientId);
+      return (
+        !ids.includes("legacy-1") &&
+        !ids.includes("legacy-listener-1") &&
+        ids.includes("host-1") &&
+        ids.includes("viewer-1") &&
+        ids.includes("listener-1") &&
+        ids.includes("observer-1") &&
+        ids.includes("agent-1")
+      );
+    });
+    expect((prunedPresence.clients as Array<{ clientId: string }>).length).toBe(5);
 
     // The host attachment is rewritten so a hibernation wake keeps the new
     // size and `welcome.clients` reports it to late joiners.
@@ -259,13 +332,141 @@ describe("SessionDurableObject", () => {
     expect(lateHost?.capabilities).toMatchObject({
       display: { fixed: { cols: 132, rows: 43 } },
     });
+    // A legacy client that joins after the resize reads the new grid from
+    // welcome and is left alone until the next display-size.
+    expect(late.closeInfo).toBeNull();
+    // Retired sockets are excluded from welcome even if the runtime has not
+    // dropped them yet.
+    const lateClientIds = (lateWelcome?.clients as Array<{ clientId: string }> | undefined)?.map(
+      (client) => client.clientId,
+    );
+    expect(lateClientIds).not.toContain("legacy-1");
+    expect(lateClientIds).not.toContain("legacy-listener-1");
 
     host.close();
     viewer.close();
     legacy.close();
     listener.close();
+    legacyListener.close();
     observer.close();
+    agent.close();
     late.close();
+  });
+
+  it("drops frames queued from a retired socket after display-size eviction", async () => {
+    const sessionId = "display-size-retired-frame";
+    const host = await connectWorker(sessionId, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    host.send(
+      helloFor(sessionId, "host", "host-1", {
+        capabilities: {
+          display: {
+            modes: ["fixed-grid"],
+            fixed: { cols: 120, rows: 40 },
+            resize: 1,
+          },
+        },
+      }),
+    );
+    await host.waitForType("welcome");
+
+    const legacy = await connectWorker(sessionId, { token: SESSION_TOKEN });
+    legacy.send(
+      helloFor(sessionId, "viewer", "legacy-1", {
+        capabilities: { display: { modes: ["viewport"] } },
+      }),
+    );
+    await legacy.waitForType("welcome");
+
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const probe = await runInDurableObject(stub, async (instance, state) => {
+      const doInstance = instance as unknown as {
+        webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void>;
+      };
+      const sockets = new Map<string, WebSocket>();
+      for (const socket of state.getWebSockets()) {
+        const attachment = socket.deserializeAttachment() as
+          | { kind?: string; clientId?: string }
+          | undefined;
+        if (attachment?.kind === "active" && typeof attachment.clientId === "string") {
+          sockets.set(attachment.clientId, socket);
+        }
+      }
+      const hostSocket = sockets.get("host-1");
+      const legacySocket = sockets.get("legacy-1");
+      if (hostSocket === undefined || legacySocket === undefined) {
+        return { found: false, retired: false, attachmentReadable: false, lastAckedSeq: null };
+      }
+
+      // Drive the eviction through the real host socket so the retired flag
+      // and the close happen in the same DO turn as the queued frames below,
+      // rather than depending on client-side timing.
+      await doInstance.webSocketMessage(
+        hostSocket,
+        JSON.stringify({ v: 1, type: "display-size", cols: 132, rows: 43 }),
+      );
+
+      let retired = false;
+      let attachmentReadable = false;
+      try {
+        const after = legacySocket.deserializeAttachment() as { retired?: boolean } | undefined;
+        attachmentReadable = after !== undefined;
+        retired = after?.retired === true;
+      } catch {
+        // A runtime may refuse attachment reads after close; the assertion
+        // below then fails on attachmentReadable instead of passing vacuously.
+      }
+      if (!attachmentReadable || !retired) {
+        return { found: true, retired, attachmentReadable, lastAckedSeq: null };
+      }
+
+      // Frames already queued before the runtime observes the close must be
+      // dropped: INPUT would otherwise reach the shared PTY and ACK would
+      // mutate the retired viewer's flow-control state.
+      const input = encodeFrame({
+        type: "input",
+        payload: new TextEncoder().encode("retired-must-not-route"),
+      });
+      const inputBuffer = input.buffer.slice(
+        input.byteOffset,
+        input.byteOffset + input.byteLength,
+      ) as ArrayBuffer;
+      await doInstance.webSocketMessage(legacySocket, inputBuffer);
+      await doInstance.webSocketMessage(
+        legacySocket,
+        JSON.stringify({ v: 1, type: "ack", seq: "7" }),
+      );
+      const finalAttachment = legacySocket.deserializeAttachment() as
+        | { lastAckedSeq?: number }
+        | undefined;
+      return {
+        found: true,
+        retired,
+        attachmentReadable,
+        lastAckedSeq: finalAttachment?.lastAckedSeq ?? null,
+      };
+    });
+
+    expect(probe).toEqual({
+      found: true,
+      retired: true,
+      attachmentReadable: true,
+      lastAckedSeq: 0,
+    });
+
+    const legacyClose = await legacy.waitForClose();
+    expect(legacyClose.code).toBe(4000);
+    expect(legacyClose.reason).toBe("display_size");
+    await sleep(100);
+    const routedInputs = host.binary
+      .map((bytes) => decodeFrame(bytes))
+      .filter((frame) => frame.type === "input");
+    expect(routedInputs).toHaveLength(0);
+
+    host.close();
+    legacy.close();
   });
 
   it("rejects display-size from viewers/listeners and invalid sizes", async () => {
@@ -293,10 +494,249 @@ describe("SessionDurableObject", () => {
     expect(sizeError.code).toBe("invalid_message");
     await sleep(100);
     expect(viewer.controls.some((message) => message.type === "display-size")).toBe(false);
+    expect(listener.controls.some((message) => message.type === "display-size")).toBe(false);
+    // Rejected messages must not trigger the legacy-client close path.
+    expect(viewer.closeInfo).toBeNull();
+    expect(listener.closeInfo).toBeNull();
+    expect(host.closeInfo).toBeNull();
 
     host.close();
     viewer.close();
     listener.close();
+  });
+
+  it("does not evict legacy clients for a same-size display-size repair", async () => {
+    const sessionId = "display-size-same";
+    const host = await connectWorker(sessionId, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    host.send(
+      helloFor(sessionId, "host", "host-1", {
+        capabilities: {
+          display: {
+            modes: ["fixed-grid"],
+            fixed: { cols: 120, rows: 40 },
+            resize: 1,
+          },
+        },
+      }),
+    );
+    await host.waitForType("welcome");
+
+    const legacy = await connectWorker(sessionId, { token: SESSION_TOKEN });
+    legacy.send(
+      helloFor(sessionId, "viewer", "legacy-1", {
+        capabilities: { display: { modes: ["viewport"] } },
+      }),
+    );
+    await legacy.waitForType("welcome");
+
+    const live = await connectWorker(sessionId, { token: SESSION_TOKEN });
+    live.send(
+      helloFor(sessionId, "viewer", "live-1", {
+        capabilities: { display: { modes: ["viewport"], resize: 1 } },
+      }),
+    );
+    await live.waitForType("welcome");
+
+    // Host reconnect repair: the announced grid matches the hello grid, so
+    // the legacy viewer keeps its connection and is not asked to re-attach.
+    host.send({ v: 1, type: "display-size", cols: 120, rows: 40 });
+    // Supporting clients still receive the idempotent broadcast.
+    const sameSizeUpdate = await live.waitForType("display-size");
+    expect(sameSizeUpdate).toMatchObject({ cols: 120, rows: 40 });
+    await sleep(100);
+    expect(legacy.controls.some((message) => message.type === "error")).toBe(false);
+    expect(legacy.closeInfo).toBeNull();
+    // A same-size repair announces no departure to the host.
+    expect(host.controls.some((message) => message.type === "peer-left")).toBe(false);
+
+    // Only an actual grid change retires the legacy viewer.
+    host.send({ v: 1, type: "display-size", cols: 132, rows: 43 });
+    const changedUpdate = await live.waitFor(
+      (message) => message.type === "display-size" && message.cols === 132,
+    );
+    expect(changedUpdate).toMatchObject({ cols: 132, rows: 43 });
+    const legacyError = await legacy.waitFor(
+      (message) => message.type === "error" && message.code === "slow_consumer",
+    );
+    expect(legacyError.code).toBe("slow_consumer");
+    const closed = await legacy.waitForClose();
+    expect(closed.code).toBe(4000);
+    expect(closed.reason).toBe("display_size");
+    expect(host.closeInfo).toBeNull();
+    expect(live.closeInfo).toBeNull();
+
+    host.close();
+    live.close();
+  });
+
+  it("evicts legacy clients when a restarted host announces a new fixed grid", async () => {
+    const sessionId = "display-size-host-restart";
+    const host = await connectWorker(sessionId, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    host.send(
+      helloFor(sessionId, "host", "host-1", {
+        capabilities: {
+          display: {
+            modes: ["fixed-grid"],
+            fixed: { cols: 120, rows: 40 },
+            resize: 1,
+          },
+        },
+      }),
+    );
+    await host.waitForType("welcome");
+    // The default test config caps a session at three clients; this scenario
+    // needs a host, a supporting viewer, a legacy viewer, an observer, and a
+    // host replacement.
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    await runInDurableObject(stub, (_instance: unknown, state: DurableObjectState) => {
+      state.storage.sql.exec("UPDATE session_meta SET max_clients = 10");
+    });
+
+    const live = await connectWorker(sessionId, { token: SESSION_TOKEN });
+    live.send(
+      helloFor(sessionId, "viewer", "live-1", {
+        capabilities: { display: { modes: ["viewport"], resize: 1 } },
+      }),
+    );
+    await live.waitForType("welcome");
+
+    const legacy = await connectWorker(sessionId, { token: SESSION_TOKEN });
+    legacy.send(
+      helloFor(sessionId, "viewer", "legacy-1", {
+        capabilities: { display: { modes: ["viewport"] } },
+      }),
+    );
+    await legacy.waitForType("welcome");
+
+    const observer = await connectDirect(sessionId, { role: "observer" });
+    observer.send(
+      helloFor(sessionId, "observer", "observer-1", {
+        capabilities: { display: { resize: 1 } },
+      }),
+    );
+    await observer.waitForType("welcome");
+
+    // A restarted host process reuses the authenticated client id and
+    // advertises a different fixed grid in its hello. The durable baseline
+    // must stay at the last announced grid (120x40), so the hello alone does
+    // not evict anyone.
+    const replacement = await connectWorker(sessionId, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    replacement.send(
+      helloFor(sessionId, "host", "host-1", {
+        capabilities: {
+          display: {
+            modes: ["fixed-grid"],
+            fixed: { cols: 132, rows: 43 },
+            resize: 1,
+          },
+        },
+      }),
+    );
+    await replacement.waitForType("welcome");
+    await sleep(100);
+    expect(legacy.closeInfo).toBeNull();
+    expect(legacy.controls.some((message) => message.type === "error")).toBe(false);
+
+    // The matching display-size is the actual grid change: supporters get the
+    // idempotent broadcast and the legacy viewer is retired with 4000.
+    replacement.send({ v: 1, type: "display-size", cols: 132, rows: 43 });
+    const liveUpdate = await live.waitFor(
+      (message) => message.type === "display-size" && message.cols === 132,
+    );
+    expect(liveUpdate).toMatchObject({ cols: 132, rows: 43 });
+    const legacyError = await legacy.waitFor(
+      (message) => message.type === "error" && message.code === "slow_consumer",
+    );
+    expect(legacyError.code).toBe("slow_consumer");
+    const closed = await legacy.waitForClose();
+    expect(closed.code).toBe(4000);
+    expect(closed.reason).toBe("display_size");
+    // Supporters and the control plane stay connected and are never retired.
+    expect(live.closeInfo).toBeNull();
+    expect(observer.closeInfo).toBeNull();
+    expect(observer.controls.some((message) => message.type === "display-size")).toBe(false);
+    expect(replacement.closeInfo).toBeNull();
+    await replacement.waitFor(
+      (message) => message.type === "peer-left" && message.clientId === "legacy-1",
+    );
+
+    // The new grid becomes the durable baseline for the next reconnect.
+    const stored = await runInDurableObject(stub, (_instance: unknown, state: DurableObjectState) =>
+      state.storage.sql
+        .exec<{ display_cols: number; display_rows: number }>(
+          "SELECT display_cols, display_rows FROM session_meta LIMIT 1",
+        )
+        .toArray(),
+    );
+    expect(stored[0]).toEqual({ display_cols: 132, display_rows: 43 });
+
+    replacement.close();
+    host.close();
+    live.close();
+    observer.close();
+  });
+
+  it("evicts a paused legacy viewer on a display-size change and resumes the host flow", async () => {
+    const sessionId = "display-size-paused";
+    const host = await connectWorker(sessionId, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    host.send(
+      helloFor(sessionId, "host", "host-1", {
+        capabilities: {
+          display: {
+            modes: ["fixed-grid"],
+            fixed: { cols: 120, rows: 40 },
+            resize: 1,
+          },
+        },
+      }),
+    );
+    await host.waitForType("welcome");
+
+    const legacy = await connectWorker(sessionId, { token: SESSION_TOKEN });
+    legacy.send(
+      helloFor(sessionId, "viewer", "legacy-1", {
+        capabilities: { display: { modes: ["viewport"] } },
+      }),
+    );
+    await legacy.waitForType("welcome");
+
+    // Push the legacy viewer over the 1 MiB unacked high-water mark so the
+    // host is paused exactly as in the flow-control tests.
+    const halfMiB = new Uint8Array(524_288);
+    host.sendBinary(outputFrameBytes(1, halfMiB));
+    host.sendBinary(outputFrameBytes(2, halfMiB));
+    const paused = await host.waitFor(
+      (message) => message.type === "pause" && message.clientId === "legacy-1",
+    );
+    expect(paused.type).toBe("pause");
+
+    host.send({ v: 1, type: "display-size", cols: 132, rows: 43 });
+    const legacyError = await legacy.waitFor(
+      (message) => message.type === "error" && message.code === "slow_consumer",
+    );
+    expect(legacyError.code).toBe("slow_consumer");
+    expect((await legacy.waitForClose()).code).toBe(4000);
+
+    // Closing a paused viewer lifts the host pause instead of leaving it stuck.
+    const resumed = await host.waitFor(
+      (message) => message.type === "resume" && message.clientId === "legacy-1",
+    );
+    expect(resumed.type).toBe("resume");
+    expect(host.closeInfo).toBeNull();
+
+    host.close();
   });
 
   it("rejects duplicate client ids", async () => {

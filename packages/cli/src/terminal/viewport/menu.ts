@@ -1,16 +1,23 @@
 /**
- * Local F12 connection-menu controller (v1.4-D, with the G resize/log items).
+ * Local F12 connection-menu controller (v1.4-D; v1.9 banner log page).
  *
- * Keys are consumed locally while the menu (or its resize editor) is open and
- * never reach the hosted PTY; bytes typed before the opening trigger in the
- * same chunk are forwarded. F11 toggles the full-screen log view even when the
- * menu is disabled (e.g. `TOKIMEKI_INVITE_KEY=off`).
+ * Keys are consumed locally while the menu, its log page, or the resize editor
+ * is open and never reach the hosted PTY; bytes typed before the opening
+ * trigger in the same chunk are forwarded. F11 is no longer a local shortcut:
+ * while the banner is closed its bytes pass through to the hosted program, and
+ * while the banner is open it is consumed without switching pages.
  */
 
 import type { ActiveInviteKey } from "../../invite.js";
+import type { TerminalSize } from "./geometry.js";
+import { menuInnerWidth } from "./renderer.js";
 
 export const F11_SEQUENCE = "\x1b[23~";
 export const F12_SEQUENCE = "\x1b[24~";
+
+/** Fixed rows used by the log page title, position line, gaps and footer. */
+const LOG_PAGE_CHROME_ROWS = 5;
+const DEFAULT_LOCAL: TerminalSize = { cols: 80, rows: 24 };
 
 export interface MenuItem {
   readonly id: string;
@@ -28,23 +35,38 @@ export type MenuAction =
   | { readonly type: "copy-invite" }
   | { readonly type: "reconnect" }
   | { readonly type: "disconnect" }
-  | { readonly type: "open-logs" }
   | { readonly type: "resize"; readonly cols: number; readonly rows: number };
 
 export interface ResizeEditorOptions {
-  readonly cols: number;
-  readonly rows: number;
-  readonly policy: string;
-  readonly hint?: string;
+  cols: number;
+  rows: number;
+  policy: string;
+  /** Fixed host: Enter keeps the editor open and reports an in-page result. */
+  fixed: boolean;
+  /**
+   * Latest in-page result (gate reason, applied/pending counts). Cleared when
+   * the editor opens or the pending numbers are edited again.
+   */
+  hint?: string;
+}
+
+/** Paged access to the renderer's debug log ring (newest page first). */
+export interface MenuLogPageProvider {
+  /** Number of retained log lines. */
+  total(): number;
+  /** The last `count` lines ending `offset` lines before the newest line. */
+  lines(count: number, offset: number): readonly string[];
 }
 
 export interface MenuControllerOptions {
   readonly key: ActiveInviteKey;
-  /** False keeps F12/Ctrl-] as ordinary TUI input and only routes F11. */
+  /** False keeps F12/Ctrl-] as ordinary TUI input. */
   readonly menuEnabled?: boolean;
   readonly getModel: (options: { readonly revealToken: boolean }) => MenuModel;
   readonly onAction: (action: MenuAction) => void;
   readonly resize?: ResizeEditorOptions;
+  /** Debug log page; without it `d` and the log item do nothing. */
+  readonly logPage?: MenuLogPageProvider;
 }
 
 export interface MenuKeyResult {
@@ -53,16 +75,18 @@ export interface MenuKeyResult {
   readonly open: boolean;
   /** True when the overlay content or open state changed. */
   readonly changed: boolean;
-  /** F11 was pressed; open (or close) the full-screen log view. */
-  readonly logToggle: boolean;
 }
 
 const ESC = 0x1b;
 const CTRL_BRACKET = 0x1d;
 const CTRL_C = 0x03;
+const LOWER_A = 0x61;
+const LOWER_B = 0x62;
 const LOWER_C = 0x63;
-const UPPER_C = 0x43;
+const LOWER_D = 0x64;
+const LOWER_M = 0x6d;
 const LOWER_S = 0x73;
+const UPPER_C = 0x43;
 const UPPER_S = 0x53;
 const ENTER = 0x0d;
 const NEWLINE = 0x0a;
@@ -97,7 +121,7 @@ function pushRaw(tokens: Token[], bytes: Uint8Array): void {
   for (const byte of bytes) tokens.push({ kind: "byte", byte });
 }
 
-/** Parse CSI sequences for the keys the menu/log view understands. */
+/** Parse CSI sequences for the keys the menu understands. */
 function scan(chunk: Uint8Array): Scan {
   const tokens: Token[] = [];
   let index = 0;
@@ -150,20 +174,6 @@ function scan(chunk: Uint8Array): Scan {
   return { tokens, pending: new Uint8Array(0) };
 }
 
-/** Parse only the special keys; used by the full-screen log-view key router. */
-export function scanSpecialKeys(chunk: Uint8Array): {
-  readonly keys: readonly SpecialKey[];
-  readonly pending: Uint8Array;
-} {
-  const result = scan(chunk);
-  return {
-    keys: result.tokens
-      .filter((token): token is { kind: "key"; key: SpecialKey } => token.kind === "key")
-      .map((token) => token.key),
-    pending: result.pending,
-  };
-}
-
 /** Rebuild an unmodified key sequence for pass-through while the menu is closed. */
 function keyBytes(key: SpecialKey): readonly number[] {
   switch (key) {
@@ -196,10 +206,14 @@ export class MenuController {
   readonly #getModel: MenuControllerOptions["getModel"];
   readonly #onAction: MenuControllerOptions["onAction"];
   readonly #resize: ResizeEditorOptions | null;
+  readonly #logPageProvider: MenuLogPageProvider | null;
   #buffer: Uint8Array = new Uint8Array(0);
   #open = false;
   #revealToken = false;
   #editor: { cols: number; rows: number } | null = null;
+  #logPage = false;
+  #logOffset = 0;
+  #local: TerminalSize = DEFAULT_LOCAL;
 
   constructor(options: MenuControllerOptions) {
     this.#key = options.key;
@@ -207,6 +221,7 @@ export class MenuController {
     this.#getModel = options.getModel;
     this.#onAction = options.onAction;
     this.#resize = options.resize ?? null;
+    this.#logPageProvider = options.logPage ?? null;
   }
 
   get open(): boolean {
@@ -221,6 +236,10 @@ export class MenuController {
     return this.#editor !== null;
   }
 
+  get viewingLog(): boolean {
+    return this.#logPage;
+  }
+
   get hasPending(): boolean {
     return this.#buffer.byteLength > 0;
   }
@@ -232,33 +251,42 @@ export class MenuController {
     return pending;
   }
 
-  /** Lines for the current overlay (menu or resize editor). */
-  lines(): readonly string[] {
-    if (this.#editor !== null) {
-      const policy = this.#resize?.policy ?? "latest";
-      const hint = this.#resize?.hint ?? "";
-      return [
-        "TOKIMEKI WINDOW SIZE",
-        "",
-        `current: ${this.#editor.cols} x ${this.#editor.rows}`,
-        `policy: ${policy}`,
-        ...(hint.length === 0 ? [] : ["", hint]),
-        "",
-        "left/right: cols  up/down: rows  PgUp/PgDn: +/-10",
-        "Enter: apply    Esc: cancel",
-      ];
-    }
+  /** Lines for the current overlay (menu, log page, or resize editor). */
+  lines(local?: TerminalSize): readonly string[] {
+    if (local !== undefined) this.#setLocal(local);
+    if (this.#logPage) return this.#logPageLines();
+    if (this.#editor !== null) return this.#editorLines();
     const model = this.#getModel({ revealToken: this.#revealToken });
     const lines = [model.title, "", ...model.lines, ""];
+    const inner = menuInnerWidth(this.#local.cols);
     model.items.forEach((item, index) => {
-      lines.push(`  ${index + 1}. ${item.label}`);
+      const entry = `  ${index + 1}. ${item.label}`;
+      // Mirror the mock: the debug log item shows its `d` shortcut at the far
+      // right of the banner, when there is room for it.
+      if (item.id === "debug-log" && this.#logPageProvider !== null && entry.length + 2 <= inner) {
+        lines.push(`${entry}${" ".repeat(inner - entry.length - 1)}d`);
+        return;
+      }
+      lines.push(entry);
     });
     lines.push("");
-    lines.push("1-9: select   c: copy config   s: show/hide token   Esc: close");
+    const keys = ["1-9 select", "c copy", "s token"];
+    if (this.#logPageProvider !== null) keys.push("d logs");
+    keys.push("Esc close");
+    lines.push(keys.join("   "));
     return lines;
   }
 
-  handle(chunk: Uint8Array): MenuKeyResult {
+  /**
+   * Route one stdin chunk through the banner state machine.
+   *
+   * `local` is the current local terminal size. It is applied before any key
+   * is handled so a single chunk such as `F12 d PgUp` pages the log with the
+   * real page height instead of the constructor default. When omitted, the
+   * size from the last `lines()` call is kept.
+   */
+  handle(chunk: Uint8Array, local?: TerminalSize): MenuKeyResult {
+    if (local !== undefined) this.#setLocal(local);
     let input: Uint8Array = chunk;
     if (this.#buffer.byteLength > 0) {
       const merged = new Uint8Array(this.#buffer.byteLength + chunk.byteLength);
@@ -279,8 +307,6 @@ export class MenuController {
       this.#buffer = new Uint8Array(0);
     }
     let changed = false;
-    let logToggle = false;
-    let consumeRest = false;
     const forwarded: number[] = [];
 
     for (const token of tokens) {
@@ -290,10 +316,8 @@ export class MenuController {
           continue;
         }
         if (token.key === "f11") {
-          this.#close();
-          changed = true;
-          logToggle = true;
-          consumeRest = true;
+          // Banner-internal pages never bind F11; consume it instead of
+          // forwarding it to the hosted program.
           continue;
         }
         if (token.key === "f12") {
@@ -313,16 +337,11 @@ export class MenuController {
         changed = this.#handleOpenKey(token.key) || changed;
         continue;
       }
-      if (consumeRest) continue;
       if (token.kind === "byte") {
         forwarded.push(token.byte);
         continue;
       }
       switch (token.key) {
-        case "f11":
-          logToggle = true;
-          consumeRest = true;
-          break;
         case "f12":
           if (this.#menuEnabled && this.#key === "f12") {
             this.#openMenu();
@@ -348,12 +367,11 @@ export class MenuController {
     return {
       remaining: Uint8Array.from(forwarded),
       open: this.#open,
-      changed: changed || logToggle,
-      logToggle,
+      changed,
     };
   }
 
-  /** Close the menu and forget transient reveal/editor state. */
+  /** Close the menu and forget transient reveal/editor/log state. */
   close(): void {
     this.#close();
   }
@@ -362,15 +380,94 @@ export class MenuController {
     this.#open = true;
     this.#revealToken = false;
     this.#editor = null;
+    this.#logPage = false;
+    this.#logOffset = 0;
   }
 
   #close(): void {
     this.#open = false;
     this.#revealToken = false;
     this.#editor = null;
+    this.#logPage = false;
+    this.#logOffset = 0;
+  }
+
+  #setLocal(local: TerminalSize): void {
+    this.#local = {
+      cols: Math.max(1, Math.floor(local.cols)),
+      rows: Math.max(1, Math.floor(local.rows)),
+    };
+  }
+
+  #editorLines(): readonly string[] {
+    const editor = this.#editor;
+    if (editor === null) return [];
+    const fixed = this.#resize?.fixed === true;
+    const policy = fixed ? "fixed" : (this.#resize?.policy ?? "latest");
+    const head = [
+      "TOKIMEKI WINDOW SIZE",
+      "",
+      `current: ${editor.cols} x ${editor.rows}`,
+      `policy: ${policy}`,
+    ];
+    const hint = this.#resize?.hint ?? "";
+    if (hint.length > 0) {
+      return [...head, "", ...hint.split("\n"), "", "Enter apply again · Esc back"];
+    }
+    return [
+      ...head,
+      "",
+      "a  80x24",
+      "b  120x40",
+      "c  160x48",
+      "m  40x80   phone portrait",
+      "",
+      "left/right cols ±1    up/down rows ±1",
+      "PgUp/PgDn rows ±10",
+      "Enter apply · Esc back",
+    ];
+  }
+
+  #logPageRows(): number {
+    return Math.max(1, this.#local.rows - 2 - LOG_PAGE_CHROME_ROWS);
+  }
+
+  #logPageLines(): readonly string[] {
+    const provider = this.#logPageProvider;
+    if (provider === null) return [];
+    const count = this.#logPageRows();
+    const total = provider.total();
+    const maxOffset = Math.max(0, total - count);
+    this.#logOffset = Math.min(this.#logOffset, maxOffset);
+    const width = menuInnerWidth(this.#local.cols);
+    const pages = Math.max(1, Math.ceil(total / count));
+    const page = Math.max(1, pages - Math.ceil(this.#logOffset / count));
+    const position = `page ${page}/${pages}${this.#logOffset === 0 ? " · newest" : ""}`;
+    return [
+      "TOKIMEKI  debug log",
+      position,
+      "",
+      ...provider.lines(count, this.#logOffset).map((line) => this.#truncate(line, width)),
+      "",
+      "PgUp older page · PgDn newer page · Esc back",
+    ];
+  }
+
+  #truncate(line: string, width: number): string {
+    return line.length > width ? line.slice(0, width) : line;
   }
 
   #handleOpenKey(key: SpecialKey): boolean {
+    if (this.#logPage) {
+      if (key === "esc") {
+        this.#logPage = false;
+        this.#logOffset = 0;
+        return true;
+      }
+      if (key === "pgup") return this.#scrollLogPage(true);
+      if (key === "pgdn") return this.#scrollLogPage(false);
+      return false;
+    }
     if (this.#editor !== null) {
       const editor = this.#editor;
       switch (key) {
@@ -378,21 +475,27 @@ export class MenuController {
           this.#editor = null;
           return true;
         case "left":
+          this.#clearHint();
           editor.cols = Math.max(1, editor.cols - 1);
           return true;
         case "right":
+          this.#clearHint();
           editor.cols = Math.min(999, editor.cols + 1);
           return true;
         case "up":
+          this.#clearHint();
           editor.rows = Math.min(999, editor.rows + 1);
           return true;
         case "down":
+          this.#clearHint();
           editor.rows = Math.max(1, editor.rows - 1);
           return true;
         case "pgup":
+          this.#clearHint();
           editor.rows = Math.min(999, editor.rows + 10);
           return true;
         case "pgdn":
+          this.#clearHint();
           editor.rows = Math.max(1, editor.rows - 10);
           return true;
         default:
@@ -406,13 +509,76 @@ export class MenuController {
     return false;
   }
 
+  #scrollLogPage(older: boolean): boolean {
+    const provider = this.#logPageProvider;
+    if (provider === null) return false;
+    const rows = this.#logPageRows();
+    const maxOffset = Math.max(0, provider.total() - rows);
+    const next = older
+      ? Math.min(maxOffset, this.#logOffset + rows)
+      : Math.max(0, this.#logOffset - rows);
+    if (next === this.#logOffset) return false;
+    this.#logOffset = next;
+    return true;
+  }
+
+  #clearHint(): void {
+    if (this.#resize !== null) this.#resize.hint = undefined;
+  }
+
+  #openLogPage(): boolean {
+    if (this.#logPageProvider === null) return false;
+    this.#logPage = true;
+    this.#logOffset = 0;
+    return true;
+  }
+
   #handleOpenBytes(bytes: Uint8Array): boolean {
     let changed = false;
     for (const byte of bytes) {
       if (!this.#open) return changed;
+      if (this.#logPage) {
+        // The log page is read-only; plain bytes are consumed.
+        continue;
+      }
       if (this.#editor !== null) {
+        const editor = this.#editor;
+        if (byte === LOWER_A) {
+          this.#clearHint();
+          editor.cols = 80;
+          editor.rows = 24;
+          changed = true;
+          continue;
+        }
+        if (byte === LOWER_B) {
+          this.#clearHint();
+          editor.cols = 120;
+          editor.rows = 40;
+          changed = true;
+          continue;
+        }
+        if (byte === LOWER_C) {
+          this.#clearHint();
+          editor.cols = 160;
+          editor.rows = 48;
+          changed = true;
+          continue;
+        }
+        if (byte === LOWER_M) {
+          this.#clearHint();
+          editor.cols = 40;
+          editor.rows = 80;
+          changed = true;
+          continue;
+        }
         if (byte === ENTER || byte === NEWLINE) {
-          const editor = this.#editor;
+          if (this.#resize?.fixed === true) {
+            // A fixed host keeps the size page open so it can report the
+            // result; the host applies the resize and writes the hint.
+            this.#onAction({ type: "resize", cols: editor.cols, rows: editor.rows });
+            changed = true;
+            continue;
+          }
           this.#editor = null;
           this.#close();
           this.#onAction({ type: "resize", cols: editor.cols, rows: editor.rows });
@@ -437,6 +603,10 @@ export class MenuController {
         changed = true;
         continue;
       }
+      if (byte === LOWER_D) {
+        changed = this.#openLogPage() || changed;
+        continue;
+      }
       if (byte >= 0x31 && byte <= 0x39) {
         const index = byte - 0x31;
         const model = this.#getModel({ revealToken: this.#revealToken });
@@ -450,9 +620,14 @@ export class MenuController {
         if (item.id === "resize") {
           const size = this.#resize;
           if (size !== null) {
+            size.hint = undefined;
             this.#editor = { cols: size.cols, rows: size.rows };
             changed = true;
           }
+          continue;
+        }
+        if (item.id === "debug-log") {
+          changed = this.#openLogPage() || changed;
           continue;
         }
         if (item.id === "status") continue;
@@ -460,7 +635,6 @@ export class MenuController {
         else if (item.id === "copy-invite") this.#onAction({ type: "copy-invite" });
         else if (item.id === "reconnect") this.#onAction({ type: "reconnect" });
         else if (item.id === "disconnect") this.#onAction({ type: "disconnect" });
-        else if (item.id === "open-logs") this.#onAction({ type: "open-logs" });
       }
     }
     return changed;

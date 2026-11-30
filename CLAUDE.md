@@ -18,10 +18,10 @@ machine. Data can travel over:
 The relay also carries control/signaling, auth, snapshots, ACKs and flow
 control. It is self-hostable on Cloudflare Workers + Durable Objects.
 
-## Release identity (0.1.9)
+## Release identity (0.1.10)
 
-- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.9`.
-- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.9`; the CLI
+- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.10`.
+- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.10`; the CLI
   depends on it. Publish protocol **before** the CLI.
 - Relay package `@limccn/tokimeki-relay` is private; deploy with Wrangler, not npm.
 - License: Apache-2.0 (`LICENSE`, `NOTICE`).
@@ -106,14 +106,6 @@ assets/              README icon
   `unauthorized` message/4001 (no existence oracle; no schema for nonexistent
   sessions). Passcode uses a per-IP 5/60s -> 60s primary lock plus a
   per-session 50/60s -> 60s backstop (both `passcode_locked`).
-- v1.8 fixed-grid live resize: the host-only `display-size` control message
-  updates the host attachment's `capabilities.display.fixed` (persisted via
-  `saveAttachment`) and the relay broadcasts only to viewer/listener clients
-  advertising `display.resize = 1`; `welcome` carries the updated fixed grid
-  for late joiners, including old clients. The CLI host offers F12 fixed resize
-  only when the relay and every connected viewer/listener support it; viewers/
-  listeners rebuild the grid and wait for a fresh snapshot. The TokiAPI web
-  viewer does not opt in yet (cross-repo follow-up).
 - `session-do.ts`: one DO per session (`idFromName(sessionId)`); roles
   host/viewer/observer/agent/listener; viewer `INPUT`/`RESYNC_REQ` to host; host
   `OUTPUT` broadcast; `SNAPSHOT_TO` targeted; `signal` only host↔viewer;
@@ -185,10 +177,12 @@ assets/              README icon
   resize policy (`latest|min|pinned`), snapshot/flow-control, P2P setup, the
   F12 connection menu, and a separate periodic listener snapshot timer
   (`TOKIMEKI_LISTENER_SNAPSHOT_MS`, default 1000 ms) that never pauses the PTY.
-- `terminal/viewport/`: L-shaped wide-terminal layout with a 40x8 corner debug
-  log area (120/118 hysteresis), F11 full-screen log view, and the F12/F11 key
-  router (`menu.ts`, `log-ring.ts`). `TOKIMEKI_LOG_VIEW_ROWS` replaces the
-  deprecated `TOKIMEKI_LOG_PANEL_ROWS` as the ring/view capacity.
+- `terminal/viewport/`: rectangular fixed-grid viewport above the status bar
+  (no corner/L-shaped log area), F12 connection menu, in-banner paged debug log
+  page (`d`, PgUp/PgDn), and the F12 key router (`menu.ts`, `log-ring.ts`).
+  F11 is ordinary input while the banner is closed and is consumed while the
+  menu/log page/size page is open. `TOKIMEKI_LOG_VIEW_ROWS` replaces the
+  deprecated `TOKIMEKI_LOG_PANEL_ROWS` as the ring/page capacity.
 - Persistence exception: `persist.ts` may write config/history only on an
   explicit wizard/menu save; writer whitelist, 0600/atomic/no-follow, JWT
   session-token rejection, and partial `--config` relay/credential binding are
@@ -272,19 +266,8 @@ env); self-contained v1.4 onboarding e2e:
 - Production deploy/provider/secret changes need explicit user approval.
 - Scan changes for master/session/TURN secrets before committing.
 
-## Known limitations (0.1.9)
+## Known limitations (0.1.10)
 
-- v1.8 (0.1.9): fixed-grid live resize is covered by a focused local live e2e
-  (two viewers + listener + legacy gate + reconnect); a legacy client connected
-  during a resize blocks it by design, and the TokiAPI web viewer opt-in is a
-  cross-repo follow-up. No long-run/production multi-viewer resize soak.
-- v1.7 (0.1.8): slow-P2P fallback/send pacing and the relay per-IP rate-limit/
-  credential-lockout code shipped. Local live e2e covers P2P, relay flow
-  control, fixed window, listener, pacing, and the edge 429; cross-NAT
-  brute-force/passcode/429 scripts, production binding enablement, and the
-  TokiAPI `/ws` production deploy remain environment/approval dependent.
-  `npm run test:relay` can abort on Windows with the pre-existing miniflare
-  isolated-storage EBUSY; the five suites pass individually.
 - Strict NAT↔NAT (including P2P attempts and relay fallback) and real Claude/pi
   TUI interaction were manually confirmed at the e2e layer on 2026-11-16; this
   is not long-run/production, direct-path success-rate, or exhaustive
@@ -319,9 +302,11 @@ env); self-contained v1.4 onboarding e2e:
   `E2E_WINDOW=1` live e2e against `wrangler dev`, and the self-contained
   `scripts/e2e/v1.4-onboarding-e2e.mjs` (v2 config-file host, daemon events,
   passcode enforcement, share-URL attach, static assets, no persistence).
-  Fixed-window live resize via the F12 menu is deferred to v1.8 because v1
-  has no wire message to update viewers’ fixed-grid capability; non-fixed
-  `latest`/`min`/`pinned` hosts support the resize editor. The TokiAPI
+  Fixed-window live resize shipped in v1.8/0.1.9 with the additive
+  `display-size`/`display.resize` contract; the F12 update added relay-side
+  eviction (4000 `display_size`) for undeclared clients instead of blocking the
+  resize. Non-fixed `latest`/`min`/`pinned` hosts support the resize editor
+  too. The TokiAPI
   anonymous path was not re-run against production in this round (the user
   confirmed functional coverage on 2026-11-23); the local e2e uses a mock
   provider.

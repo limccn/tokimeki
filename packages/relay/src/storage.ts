@@ -27,6 +27,18 @@ export interface SessionMetadata {
   readonly absoluteDeadline: number | null;
   /** Relay-delivered terminal bytes persisted for this session so far. */
   readonly relayBytes: number;
+  /**
+   * Last fixed grid announced for this session: seeded by the first host
+   * hello that carries `display.fixed`, then rewritten by every host
+   * `display-size`. `null` means no fixed grid has been announced yet.
+   *
+   * Change detection for `display-size` uses this column, not the host
+   * attachment's hello copy, so a host reconnect sending the same repair grid
+   * evicts nobody while a restarted host announcing a new grid still retires
+   * legacy clients.
+   */
+  readonly displayCols: number | null;
+  readonly displayRows: number | null;
 }
 
 export interface HostExitRecord {
@@ -105,7 +117,9 @@ const SCHEMA_STATEMENTS = [
     host_offline_deadline INTEGER,
     namespace_id TEXT,
     absolute_deadline INTEGER,
-    relay_bytes INTEGER NOT NULL DEFAULT 0
+    relay_bytes INTEGER NOT NULL DEFAULT 0,
+    display_cols INTEGER,
+    display_rows INTEGER
   )`,
   `CREATE TABLE IF NOT EXISTS session_passcode (
     session_id TEXT PRIMARY KEY,
@@ -214,6 +228,8 @@ export function ensureRelaySchema(sql: SqlStorage): void {
   tryAddColumn(sql, "namespace_id", "TEXT");
   tryAddColumn(sql, "absolute_deadline", "INTEGER");
   tryAddColumn(sql, "relay_bytes", "INTEGER NOT NULL DEFAULT 0");
+  tryAddColumn(sql, "display_cols", "INTEGER");
+  tryAddColumn(sql, "display_rows", "INTEGER");
 }
 
 /**
@@ -242,14 +258,25 @@ type SessionMetadataRow = {
   namespace_id: string | null;
   absolute_deadline: number | null;
   relay_bytes: number;
+  display_cols: number | null;
+  display_rows: number | null;
 };
 
-type PreQuotaSessionMetadataRow = Omit<SessionMetadataRow, "absolute_deadline" | "relay_bytes">;
+type PreDisplayGridSessionMetadataRow = Omit<SessionMetadataRow, "display_cols" | "display_rows">;
+
+type PreQuotaSessionMetadataRow = Omit<
+  PreDisplayGridSessionMetadataRow,
+  "absolute_deadline" | "relay_bytes"
+>;
 
 type PreNamespaceSessionMetadataRow = Omit<PreQuotaSessionMetadataRow, "namespace_id">;
 
 function mapSessionMetadataRow(
-  row: SessionMetadataRow | PreQuotaSessionMetadataRow | PreNamespaceSessionMetadataRow,
+  row:
+    | SessionMetadataRow
+    | PreDisplayGridSessionMetadataRow
+    | PreQuotaSessionMetadataRow
+    | PreNamespaceSessionMetadataRow,
 ): SessionMetadata {
   return {
     sessionId: row.session_id,
@@ -262,6 +289,8 @@ function mapSessionMetadataRow(
     namespaceId: "namespace_id" in row ? (row.namespace_id ?? null) : null,
     absoluteDeadline: "absolute_deadline" in row ? (row.absolute_deadline ?? null) : null,
     relayBytes: "relay_bytes" in row ? (row.relay_bytes ?? 0) : 0,
+    displayCols: "display_cols" in row ? (row.display_cols ?? null) : null,
+    displayRows: "display_rows" in row ? (row.display_rows ?? null) : null,
   };
 }
 
@@ -271,12 +300,31 @@ function mapSessionMetadataRow(
  * The additive migrations may not have run when an old DO wakes before its
  * next host `hello`, so the loader falls back through the historical column
  * lists. Missing columns are treated as defaults (`namespaceId: null`,
- * `absoluteDeadline: null`, `relayBytes: 0`).
+ * `absoluteDeadline: null`, `relayBytes: 0`, `displayCols/Rows: null`).
  */
 export function loadSessionMetadata(sql: SqlStorage): SessionMetadata | null {
   try {
     const rows = sql
       .exec<SessionMetadataRow>(
+        `SELECT session_id, created_at, last_activity_at, host_token_hash,
+                session_ttl_seconds, max_clients, host_offline_deadline,
+                namespace_id, absolute_deadline, relay_bytes,
+                display_cols, display_rows
+           FROM session_meta
+          LIMIT 1`,
+      )
+      .toArray();
+    const row = rows[0];
+    return row === undefined ? null : mapSessionMetadataRow(row);
+  } catch {
+    return loadPreDisplayGridSessionMetadata(sql);
+  }
+}
+
+function loadPreDisplayGridSessionMetadata(sql: SqlStorage): SessionMetadata | null {
+  try {
+    const rows = sql
+      .exec<PreDisplayGridSessionMetadataRow>(
         `SELECT session_id, created_at, last_activity_at, host_token_hash,
                 session_ttl_seconds, max_clients, host_offline_deadline,
                 namespace_id, absolute_deadline, relay_bytes
@@ -337,8 +385,8 @@ export function insertSessionMetadata(sql: SqlStorage, meta: SessionMetadata): v
     `INSERT OR IGNORE INTO session_meta
        (session_id, created_at, last_activity_at, host_token_hash,
         session_ttl_seconds, max_clients, host_offline_deadline, namespace_id,
-        absolute_deadline, relay_bytes)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        absolute_deadline, relay_bytes, display_cols, display_rows)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     meta.sessionId,
     meta.createdAt,
     meta.lastActivityAt,
@@ -349,6 +397,8 @@ export function insertSessionMetadata(sql: SqlStorage, meta: SessionMetadata): v
     meta.namespaceId,
     meta.absoluteDeadline,
     meta.relayBytes,
+    meta.displayCols,
+    meta.displayRows,
   );
 }
 
@@ -389,6 +439,39 @@ export function setAbsoluteDeadline(sql: SqlStorage, deadline: number | null): v
 export function setRelayBytes(sql: SqlStorage, bytes: number): void {
   try {
     sql.exec("UPDATE session_meta SET relay_bytes = ?", Math.max(0, bytes));
+  } catch {
+    // Session was deleted concurrently; nothing to update.
+  }
+}
+
+/**
+ * Seed the session's fixed grid from the first host hello that carries
+ * `display.fixed`.
+ *
+ * This never overwrites a non-null grid: a host reconnect (or a restarted host
+ * with a different fixed size) must not reset the baseline that `display-size`
+ * change detection and legacy-client eviction rely on. A restarted host with a
+ * new size retires legacy clients when it announces the matching
+ * `display-size`, not through its hello.
+ */
+export function initializeSessionDisplayGrid(sql: SqlStorage, cols: number, rows: number): void {
+  try {
+    sql.exec(
+      `UPDATE session_meta
+          SET display_cols = ?, display_rows = ?
+        WHERE display_cols IS NULL OR display_rows IS NULL`,
+      cols,
+      rows,
+    );
+  } catch {
+    // Session was deleted concurrently; nothing to initialize.
+  }
+}
+
+/** Persist the grid announced by the latest host `display-size`. */
+export function setSessionDisplayGrid(sql: SqlStorage, cols: number, rows: number): void {
+  try {
+    sql.exec("UPDATE session_meta SET display_cols = ?, display_rows = ?", cols, rows);
   } catch {
     // Session was deleted concurrently; nothing to update.
   }

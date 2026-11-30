@@ -50,8 +50,12 @@ keyboard control.
   structured events for harnesses.
 - **F12 connection menu.** Host status/session/token (masked), viewer-config
   copy, anonymous invite URL (memory only), reconnect/disconnect, host-side
-  window resize, and an F11 full-screen log view. The viewer config can still
-  be passed as `TOKIMEKI_CONFIG`.
+  window resize with presets, and a paged debug log rendered inside the banner
+  (`d`, PgUp/PgDn; F11 is ordinary input). A legacy viewer/listener no longer
+  blocks a fixed-grid resize: the relay closes it with `4000` reason
+  `display_size`, so a web viewer re-attaches on the new grid and an old CLI
+  must be upgraded/restarted. The viewer config can still be passed as
+  `TOKIMEKI_CONFIG`.
 
 ## How it works
 
@@ -172,8 +176,8 @@ The `0.1.5` CLI adds the user onboarding path:
 - **`--config`/`TOKIMEKI_CONFIG_FILE`** host from a downloaded v1/v2 envelope,
   and **`tokimeki attach <share-url>`** redeems `attach/cli` (410/429/503 and
   passcode-aware).
-- **F12 connection menu**, host window resize, wide-terminal corner log area,
-  and the F11 full-screen log view.
+- **F12 connection menu**, host window resize (presets + arrow keys), and the
+  paged banner debug log page; the main screen has no corner log area.
 - **ACP catalog/detection** for the nine TokiAPI ACP applications.
 - **no-JWT onboarding site** served by the relay from Workers Static Assets:
   pure static, same origin, multi-namespace static tokens only, no JWT/backend,
@@ -183,9 +187,9 @@ The `0.1.5` CLI adds the user onboarding path:
 
 - `skills/tokimeki/SKILL.md` with
   `npx skills add limccn/tokimeki --skill tokimeki` (project scope; `-g` for
-  global). There is no registry short name. The skill is on `main` (0.1.7) and
-  in the `v0.1.7` tag, so default-branch installation works. The `v0.1.9` tag
-  carries the same skill; merging `release/0.1.9` updates `main`.
+  global). There is no registry short name. The skill is on `main` (0.1.9) and
+  in the `v0.1.9` tag, so default-branch installation works. The `v0.1.10` tag
+  carries the same skill; merging `release/0.1.10` updates `main`.
 - `docs/agent-install.md` has a copy-paste install prompt (skill + CLI +
   doctor).
 - `@limccn/tokimeki-dsh` is an independent DeepSeek Harness plugin with
@@ -334,17 +338,19 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 
 ## Status
 
-`0.1.9` — current release. It includes the v1.2 hosted-auth work
+`0.1.10` — current release. It includes the v1.2 hosted-auth work
 (Host/Session JWT, passcode, share-link and web-viewer integration), the
 v1.4 CLI onboarding path/ACP catalog/F12 menu/no-JWT site, the v1.5 agent
 skill plus the independent `@limccn/tokimeki-dsh` plugin, the 0.1.7 security
 hardening, the v1.7 hardening (opt-in slow-P2P fallback/send pacing, relay
 per-IP edge limits, opaque-token/passcode lockouts, bounded CLI 429 retries),
-and the v1.8 fixed-grid live resize (`display-size` + `display.resize`
-capability; old clients block live resize while connected). Install from
+the v1.8 fixed-grid live resize (`display-size` + `display.resize`), and the
+post-0.1.9 F12 update (relay-side 4000 eviction for undeclared fixed-grid
+clients, F12 presets, the banner debug log page, and no corner/F11 full-screen
+log view). Install from
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) (also mirrored to
 GitHub Packages; see [docs/release.md](docs/release.md)) or read the
-[v0.1.9 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.9).
+[v0.1.10 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.10).
 P2P direct is best-effort; TURN or the Worker relay is the reliable fallback.
 See [CHANGELOG.md](CHANGELOG.md) and [`CLAUDE.md`](CLAUDE.md) for known
 limitations and the v1.1 feature history.

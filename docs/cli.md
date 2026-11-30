@@ -169,28 +169,39 @@ tokimeki attach
 In the host's full-screen viewport, press **F12** to open the connection menu
 (v1.4; the old invite-only overlay is gone). The menu shows relay/namespace/
 session, the viewer session token masked by default, viewer/listener counts,
-transport/relay state, and the window size. Items:
+transport/relay state, and the window size. Items, in displayed order:
 
 1. Refresh status
 2. Show/hide the session token
 3. Copy the exact viewer config JSON (OSC 52)
 4. Copy the anonymous-host invite URL (only when the host was started from the
-   TokiAPI anonymous path; memory-only, never saved)
-5. Open the log view (debug mode)
-6. Resize the hosted window (host only; enters an arrow-key editor, Enter
-   applies through the normal resize pipeline). Fixed TUI windows apply live
-   only when the relay and every connected viewer/listener support
-   `display.resize`; otherwise the editor shows the blocking reason and the
-   PTY is left unchanged.
+   TokiAPI anonymous path; memory-only, never saved; omitted otherwise, which
+   shifts later numbers by one)
+5. Debug log (debug mode with a non-zero log ring only)
+6. Resize the hosted window (host only; enters an arrow-key/preset editor,
+   Enter applies through the normal resize pipeline)
+
+The debug log opens as a paged view **inside the same banner**, not as a
+full-screen log view. Press `d` (or select the item) to open it, PgUp/PgDn to
+move one page, and Esc to return to the menu; F12/Ctrl-] closes the whole
+banner from either page. Offset zero is the newest page; older pages keep their
+distance from the newest line while new logs arrive, and each log line is
+truncated to the banner width without wrapping. The page exists only when
+`TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS > 0`; otherwise the item
+is absent and `d` does nothing in the menu.
+
+**F11 is not a local shortcut.** With the banner closed, F11 bytes are
+forwarded to the hosted program like any other input. With the menu, log page,
+or size page open, F11 is consumed and does not switch pages or reach the PTY.
 
 Viewers/listeners get status, show/hide token, copy viewer config,
-reconnect/resync, and disconnect (local only). Listeners remain read-only and
-send no input/ACK/resize. Host credentials (`TOKIMEKI_TOKEN`/master) are never
-shown. Press `s` to toggle reveal, `c` to copy, digits to select, Esc to close;
-menu bytes never reach the hosted PTY.
+reconnect/resync, disconnect (local only), and the same debug log page in debug
+mode. Listeners remain read-only and send no input/ACK/resize. Host credentials
+(`TOKIMEKI_TOKEN`/master) are never shown. Press `s` to toggle reveal, `c` to
+copy, digits to select, Esc to close; menu bytes never reach the hosted PTY.
 
 - `TOKIMEKI_INVITE_KEY` selects the menu key: `f12` (default), `ctrl-]`, or
-  `off`. F11 toggles the log view even when the menu is off.
+  `off`.
 - The menu requires the full-screen viewport. Legacy `TOKIMEKI_WINDOW=off` and
   headless hosts only have the startup banner.
 - `TOKIMEKI_CONFIG` and its mapped token fields are removed from the hosted PTY
@@ -215,46 +226,72 @@ The local terminal is split into:
 
 ```text
 TUI viewport        (letterboxed when larger, cursor-following crop when smaller)
-corner log area     (debug only, wide terminals >=120 cols: 40x8 bottom-right)
 status bar          (always the bottom row; no token)
 ```
 
-Narrow debug terminals no longer reserve a bottom panel: press **F11** (or the
-F12 menu item) for a full-screen, scrollable log view; F11/Esc returns. The
-viewport stays L-shaped on wide terminals and the camera is computed over the
-merged top+corner rectangle. Hysteresis switches layouts at 120/118 columns.
-`TOKIMEKI_LOG_VIEW_ROWS` sets the ring/view capacity (default 200, max 2000,
-`0` disables); `TOKIMEKI_LOG_PANEL_ROWS` is deprecated and only acts as a
-fallback capacity when the new key is unset.
+The main screen never reserves a corner or side log area, and there is no
+L-shaped layout or 120/118-column hysteresis: the TUI always fills the
+rectangle above the status bar. Debug logs are available on demand through the
+F12 banner's paged log page (see above). `TOKIMEKI_LOG_VIEW_ROWS` sets the
+log-ring/page capacity (default 200, max 2000, `0` disables the log page);
+`TOKIMEKI_LOG_PANEL_ROWS` is deprecated and only acts as a fallback capacity
+when the new key is unset.
 
 `TOKIMEKI_WINDOW=off` restores the legacy raw/resize behavior. A headless host
 (stdout not a TTY) still keeps the PTY fixed; it just does not draw a local
 viewport.
 
-#### Live fixed-grid resize (v1.8, CLI >= 0.1.9)
+#### Live fixed-grid resize (v1.8; legacy-client eviction in the F12 update)
 
-The F12 menu's “Resize hosted window” editor also works for fixed TUI windows.
-Applying a size updates the hosted PTY, the local viewport, and every connected
-viewer/listener without restarting the host:
+The F12 menu's “Resize hosted window” editor works for fixed TUI windows. The
+editor starts from the current grid and supports:
 
-- The relay must advertise `display.resize` in `welcome.capabilities`; older
-  relays block live resize (the menu shows the reason).
-- Every currently connected viewer and listener must advertise
-  `display.resize = 1` in its hello. An old client or the TokiAPI web viewer
-  (which does not advertise it yet) blocks the resize while connected; the
-  host logs/prints the blocking client and leaves the PTY unchanged.
-- A late-joining old client still renders correctly: the relay stores the new
-  grid on the host attachment, so its `welcome.clients[].capabilities.display.fixed`
-  already carries the current size.
-- On apply, the host sends `display-size`, then schedules a fresh snapshot for
-  every viewer and listener. Supporting clients rebuild their mirror at the new
-  grid, ignore incremental output until that snapshot arrives (still ACKing
-  relay bytes), and request one resync if the snapshot is missing. Listeners
-  remain read-only and wait for the next periodic snapshot instead.
-- If a snapshot pass is already in flight, the host defers the new size until
-  it completes so an old-grid snapshot cannot arrive after `display-size`.
+- left/right ±1 column, up/down ±1 row, PgUp/PgDn ±10 rows;
+- presets `a` = 80x24, `b` = 120x40, `c` = 160x48, and `m` = 40x80 (phone
+  portrait). A preset only writes the numbers; the arrow keys still adjust them
+  afterwards;
+- Enter applies. On a fixed host the size page stays open and reports the
+  outcome, for example `applied 120x40 · 2 live · 1 reconnecting`,
+  `applied 120x40 · already current`, or `pending 120x40 · ...` while a
+  snapshot pass is still in flight. Esc never applies. On `latest`/`min`/
+  `pinned` hosts Enter closes the menu first and applies through the normal
+  resize pipeline without an in-page result.
 
-Focused live e2e (host + two viewers + listener + legacy-client gate):
+A fixed resize fails only when the fixed window is not active, the relay is
+not ready yet, or the relay's `welcome` does not advertise `display.resize`;
+the size page keeps that reason and the PTY is left unchanged. Connected
+clients no longer block the resize:
+
+- Clients that advertised `display.resize = 1` receive `display-size`, rebuild
+  their local grid in place, ignore incremental output until the host's
+  recovery snapshot arrives, and stay connected. `TOKIMEKI_WINDOW=off`
+  viewers also advertise it while rendering no fixed viewport, so they ignore
+  the message instead of being treated as old clients.
+- Viewers/listeners that did not advertise it (an old CLI, or a web viewer
+  that has not opted in) are retired by the relay with
+  `error{code:"slow_consumer"}` and close code `4000` reason `display_size`,
+  after the relay stored the new grid and forwarded `display-size` to
+  supporting clients. They re-attach and read the new grid from
+  `welcome.clients[].capabilities.display.fixed`. An old CLI treats 4000 as
+  fatal (exit 1) and must be upgraded/restarted; the TokiAPI web viewer
+  reconnects per its contract.
+- The host, observers, and agents are never retired, and no `host-exited` is
+  sent.
+- Eviction happens only when the announced grid actually changes. A host
+  reconnect that resends the same size (repair) retires nobody; a restarted
+  host with a new fixed size does retire undeclared clients, because the relay
+  compares against the last grid persisted in session metadata rather than the
+  restarted host's `hello` copy.
+- On apply, the host updates the PTY, sends `display-size`, and schedules a
+  fresh snapshot for every viewer and listener. If a snapshot pass is already
+  in flight, the new size is deferred until it completes so an old-grid
+  snapshot cannot arrive after `display-size`.
+- Relay and CLI are upgraded together, relay first. An old relay still
+  forwards `display-size` but does not retire undeclared clients, so those can
+  remain on the old grid; the CLI does not restore the per-client gate.
+
+Focused live e2e (host + two viewers + listener, legacy viewer/listener
+eviction, late-join and reconnect, same-size and new-size host restart):
 `npm run e2e:display-resize` with `TOKIMEKI_RELAY_URL` and a host credential,
 after `npm run build`.
 
@@ -293,9 +330,9 @@ Useful host variables:
 | `TOKIMEKI_WINDOW` | `tui` | `tui`: use `TOKIMEKI_WINDOW_TUI`; `on`: every host command; `off`: legacy raw/resize behavior |
 | `TOKIMEKI_WINDOW_TUI` | 9 ACP commands | Comma-separated command basenames that use the fixed TUI window and dynamic dispatch (`claude,pi,codex,gemini,cursor,aider,opencode,goose,amp` by default); an explicit list replaces the default |
 | `TOKIMEKI_WINDOW_SIZE` | `120x40` | Fixed logical TUI window; viewers cannot change it; the F12 host menu can resize it for the session |
-| `TOKIMEKI_LOG_VIEW_ROWS` | `200` | Debug log-ring/view capacity (max 2000; `0` disables the corner area and F11 view) |
+| `TOKIMEKI_LOG_VIEW_ROWS` | `200` | Debug log-ring capacity for the F12 banner log page (max 2000; `0` disables the page) |
 | `TOKIMEKI_LOG_PANEL_ROWS` | — | **Deprecated.** Parsed only as a fallback capacity when `TOKIMEKI_LOG_VIEW_ROWS` is unset; no longer affects layout (v1.4) |
-| `TOKIMEKI_INVITE_KEY` | `f12` | Local connection-menu key: `f12`, `ctrl-]`, or `off`; F11 log view stays available |
+| `TOKIMEKI_INVITE_KEY` | `f12` | Local connection-menu key: `f12`, `ctrl-]`, or `off`; F11 is ordinary input |
 | `TOKIMEKI_MODE` | — | `interactive` or `daemon`; top-level `--interactive`/`--daemon` override it; non-TTY defaults to daemon |
 | `TOKIMEKI_CONFIG_FILE` | — | Envelope file layer for host commands (same as `--config`); host-only |
 | `TOKIMEKI_ATTACH_URL` | — | Share URL input for `tokimeki attach`; `-` reads one line from stdin |
@@ -373,15 +410,19 @@ backstop for distributed sources.
   changes its own local viewport.
 - **Fixed window discovery:** the viewer reads the host's
   `capabilities.display.fixed` from `welcome.clients`. If present, it renders
-  the fixed grid through a local mirror with a bottom status bar (and a debug
-  log panel when enabled). Old hosts or old relays without that metadata fall
-  back to legacy raw rendering and the existing resize policy.
+  the fixed grid through a local mirror with a bottom status bar. Old hosts or
+  old relays without that metadata fall back to legacy raw rendering and the
+  existing resize policy. Debug logs appear on demand in the F12 banner's log
+  page; the main screen has no corner log area.
 - **Live fixed-grid updates (v1.8):** the viewer advertises
   `display.resize = 1` (listeners too). When the host sends `display-size`, it
   rebuilds its mirror/viewport at the new grid, ignores incremental output
   until the host's recovery snapshot arrives (relay ACKs continue), and
   requests a resync if no snapshot arrives within about a second. Listeners
   apply the next periodic snapshot and never send input/resize/ACK/resync.
+  `TOKIMEKI_WINDOW=off` viewers still advertise `display.resize = 1` with
+  empty `modes` and ignore `display-size`, so a fixed-grid host resize does not
+  retire them.
 - **Small terminals:** the viewport letterboxes the grid when the local
   terminal is larger, and crops with cursor-following when it is smaller.
   Mouse clicks are mapped from local coordinates into the logical grid.
@@ -545,12 +586,11 @@ top of an unreliable/unordered WebRTC DataChannel:
   `not_implemented`. TUN is P2P-only in this release.
 
 Logs redact known tokens. When a fixed viewport owns the screen,
-`TOKIMEKI_LOG_LEVEL=debug` routes logs to the 40x8 corner area on wide
-terminals (≥120 cols) and to the F11 full-screen view on narrow terminals
-(`TOKIMEKI_LOG_VIEW_ROWS`, default 200); non-debug logs are buffered and
-written back to stderr after the viewport exits. Control characters are
-stripped at the render boundary. Legacy/non-TTY sessions keep the existing
-stderr behavior.
+`TOKIMEKI_LOG_LEVEL=debug` keeps logs in a bounded ring that the F12 banner
+renders as a paged log page (`TOKIMEKI_LOG_VIEW_ROWS`, default 200; `0`
+disables the page). Non-debug logs are buffered and written back to stderr
+after the viewport exits. Control characters are stripped at the render
+boundary. Legacy/non-TTY sessions keep the existing stderr behavior.
 
 ## Troubleshooting
 
@@ -561,13 +601,15 @@ stderr behavior.
 | `session_full` | Increase the relay's `TOKIMEKI_MAX_CLIENTS_PER_SESSION`, or wait: six consecutive HTTP 429 upgrade rejections are retried and then reported as fatal |
 | Viewer shows only part of the TUI | Local terminal is smaller than `TOKIMEKI_WINDOW_SIZE`; enlarge it or set a smaller fixed size at host start. The status bar shows `view:WxH@x,y` and the camera follows the TUI cursor |
 | F12 does not open the connection menu | The menu needs the full-screen host viewport (`TOKIMEKI_WINDOW=off` and headless hosts do not have it). Try `TOKIMEKI_INVITE_KEY=ctrl-]` if the terminal intercepts F12 |
-| F11 does not open the log view | The terminal may intercept F11; the debug F12 menu's “Open log view” item is the fallback. Set `TOKIMEKI_LOG_VIEW_ROWS>0` and `TOKIMEKI_LOG_LEVEL=debug` |
+| No “Debug log” item / `d` does nothing | Set `TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS>0`; both are required for the banner log page |
 | `TOKIMEKI_CONFIG` is ignored | It must be valid JSON; precedence is explicit env > `--config` file > `TOKIMEKI_CONFIG` > config.json |
 | `--config` says “host commands only” | `--config`/`TOKIMEKI_CONFIG_FILE` are host-only; use `tokimeki attach <share-url>` or the attach wizard |
 | `--config sets TOKIMEKI_RELAY_URL without a host credential` | A partial config file would send another layer's token to the file's relay; put the token in the same file or set relay+credential in explicit env |
 | attach share URL returns 401/410/429/503 | Session JWT expired/invalid (410), rate limited (429, back off), provider disabled (503); exchange again rather than looping |
 | Fixed window never activates | Relay must echo `capabilities` in `welcome.clients`; upgrade/redeploy the relay. Old relays fall back to legacy rendering |
-| Fixed window resize is blocked | The relay or a connected viewer/listener does not advertise `display.resize` (old relay/client, or the TokiAPI web viewer); the F12 editor/status line names the reason. Upgrade the relay/client or disconnect it and retry |
+| Fixed window resize shows “relay does not support display-size” | Upgrade/redeploy the relay first; the CLI never falls back to the old per-client gate. The PTY is left unchanged |
+| A viewer/listener closes with 4000 `slow_consumer` after a fixed resize | It did not advertise `display.resize = 1` (old CLI or a web viewer that has not opted in). Old CLIs exit 1 and must be upgraded/restarted; the web viewer re-attaches on the new welcome grid |
+| A host restart with a new fixed size closes old clients | Expected: the relay compares the repair size against the last announced grid. Same-size reconnects evict nobody |
 | `tokimeki omp` says unknown command | Add `omp` to `TOKIMEKI_WINDOW_TUI` or use `tokimeki run -- omp` |
 | P2P never opens | Corporate UDP firewall; try TURN or `TOKIMEKI_P2P=off` |
 | Tunnel never activates | Both ends need `TOKIMEKI_TUNNEL=auto`, P2P enabled, and the same key mode (`TOKIMEKI_TUNNEL_SECRET` present on both or absent on both) |

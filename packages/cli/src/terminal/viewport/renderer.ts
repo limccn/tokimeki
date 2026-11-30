@@ -3,9 +3,9 @@
  *
  * Draws the fixed logical TUI grid into the local terminal, letterboxing when
  * the local area is larger and following the cursor when it is smaller. The
- * bottom row is always a reverse-video status bar. In debug mode on a wide
- * terminal a 40x8 log area occupies the bottom-right corner; the TUI viewport
- * is then rendered as an L-shaped pair of slices over a merged camera.
+ * bottom row is always a reverse-video status bar. Debug logs never occupy the
+ * main screen; the F12 banner (menu, paged debug log, resize editor) renders
+ * over it on demand.
  */
 
 import { writeSync } from "node:fs";
@@ -14,8 +14,6 @@ import type { IBuffer, IBufferCell } from "@xterm/headless";
 import type { TerminalMirror } from "../mirror.js";
 import { CLEAR_SCREEN, ENTER_ALTERNATE_SCREEN, terminalRestoreSequence } from "../restore.js";
 import {
-  CORNER_EXIT_COLS,
-  CORNER_MIN_COLS,
   computeCamera,
   computeViewportFrame,
   mapLogicalToLocal,
@@ -27,6 +25,20 @@ import {
 import { LogRing } from "./log-ring.js";
 
 const RENDER_INTERVAL_MS = 16;
+
+/** Local banner box bounds, shared with the menu page layout. */
+export const MENU_BOX_MIN_COLS = 20;
+export const MENU_BOX_MAX_COLS = 110;
+
+/** Width of the local banner box for a given local terminal width. */
+export function menuBoxWidth(localCols: number): number {
+  return Math.max(MENU_BOX_MIN_COLS, Math.min(localCols, MENU_BOX_MAX_COLS));
+}
+
+/** Usable inner text width between the banner borders. */
+export function menuInnerWidth(localCols: number): number {
+  return Math.max(1, menuBoxWidth(localCols) - 4);
+}
 
 export type ViewportRole = "host" | "viewer" | "listener";
 export type ViewportRelayState = "connecting" | "ready" | "reconnecting" | "failed" | "closed";
@@ -46,7 +58,7 @@ export interface ViewportRendererOptions {
   readonly mirror: TerminalMirror;
   readonly stdout: NodeJS.WriteStream;
   readonly logical: TerminalSize;
-  /** Log-ring capacity; 0 disables the corner log area and the log view. */
+  /** Log-ring capacity; 0 disables the banner debug log page. */
   readonly logViewRows: number;
   readonly status: ViewportStatus;
   readonly isCursorVisible: () => boolean;
@@ -101,11 +113,8 @@ export class ViewportRenderer {
   #local: TerminalSize;
   #frame: ViewportFrame;
   #camera: ViewportCamera;
-  #cornerEnabled: boolean;
   #lastRows: string[] = [];
   #menuLines: readonly string[] | null = null;
-  #logViewOpen = false;
-  #logScroll = 0;
 
   #dirtyViewport = true;
   #dirtyChrome = true;
@@ -126,7 +135,6 @@ export class ViewportRenderer {
       cols: Math.max(1, options.stdout.columns ?? 80),
       rows: Math.max(1, options.stdout.rows ?? 24),
     };
-    this.#cornerEnabled = this.#local.cols >= CORNER_MIN_COLS;
     this.#frame = this.#computeFrame();
     this.#camera = computeCamera(this.#logical, this.#frame.mergedViewport, { x: 0, y: 0 });
   }
@@ -135,12 +143,18 @@ export class ViewportRenderer {
     return { frame: this.#frame, camera: this.#camera };
   }
 
-  get logViewOpen(): boolean {
-    return this.#logViewOpen;
-  }
-
   get logCapacity(): number {
     return this.#ring.capacity;
+  }
+
+  /** Number of retained debug log lines (0 when the ring is disabled). */
+  logTotal(): number {
+    return this.#ring.length;
+  }
+
+  /** The last `count` log lines ending `offset` lines before the newest. */
+  logPage(count: number, offset = 0): readonly string[] {
+    return this.#ring.tail(count, offset);
   }
 
   start(): void {
@@ -152,7 +166,6 @@ export class ViewportRenderer {
       cols: Math.max(1, this.#stdout.columns ?? this.#local.cols),
       rows: Math.max(1, this.#stdout.rows ?? this.#local.rows),
     };
-    this.#cornerEnabled = this.#local.cols >= CORNER_MIN_COLS;
     this.#frame = this.#computeFrame();
     this.#write(ENTER_ALTERNATE_SCREEN + CLEAR_SCREEN);
     this.#forceFull = true;
@@ -177,15 +190,11 @@ export class ViewportRenderer {
     const rows = Math.max(1, Math.floor(local.rows));
     if (cols === this.#local.cols && rows === this.#local.rows) return;
     this.#local = { cols, rows };
-    // Hysteresis prevents a 119/120-column flapping terminal from switching
-    // layouts on every resize event.
-    if (!this.#cornerEnabled && cols >= CORNER_MIN_COLS) this.#cornerEnabled = true;
-    else if (this.#cornerEnabled && cols < CORNER_EXIT_COLS) this.#cornerEnabled = false;
     this.#frame = this.#computeFrame();
     this.#forceFull = true;
     this.#dirtyViewport = true;
     this.#dirtyChrome = true;
-    if (this.#menuLines !== null || this.#logViewOpen) {
+    if (this.#menuLines !== null) {
       this.renderNow();
     } else {
       this.requestRender();
@@ -199,15 +208,10 @@ export class ViewportRenderer {
   }
 
   appendLog(line: string): void {
+    // The main screen never shows logs; the banner log page renders from the
+    // ring when it is open (LocalViewport refreshes its overlay).
     if (!this.#ring.enabled) return;
     this.#ring.push(line);
-    if (this.#logViewOpen) {
-      this.#forceFull = true;
-      this.renderNow();
-      return;
-    }
-    this.#dirtyChrome = true;
-    this.requestRender();
   }
 
   /** Force a full repaint (snapshot boundary or geometry change). */
@@ -229,27 +233,6 @@ export class ViewportRenderer {
     } else {
       this.requestRender();
     }
-  }
-
-  /** Enter or leave the full-screen (tmux-style) log view. */
-  setLogView(open: boolean): void {
-    if (this.#logViewOpen === open) return;
-    this.#logViewOpen = open;
-    this.#logScroll = 0;
-    this.#forceFull = true;
-    this.#dirtyViewport = true;
-    this.#dirtyChrome = true;
-    this.renderNow();
-  }
-
-  scrollLogBy(delta: number): void {
-    if (!this.#logViewOpen) return;
-    const contentRows = Math.max(0, this.#local.rows - 1);
-    const maxScroll = Math.max(0, this.#ring.length - contentRows);
-    const next = Math.min(maxScroll, Math.max(0, this.#logScroll + delta));
-    if (next === this.#logScroll) return;
-    this.#logScroll = next;
-    this.renderNow();
   }
 
   /** Copy text through OSC 52 (terminal-native clipboard). */
@@ -276,7 +259,7 @@ export class ViewportRenderer {
   }
 
   requestRender(): void {
-    if (this.#disposed || this.#menuLines !== null || this.#logViewOpen) return;
+    if (this.#disposed || this.#menuLines !== null) return;
     if (this.#timer !== null || this.#drainWaiting) return;
     this.#timer = setTimeout(() => {
       this.#timer = null;
@@ -287,10 +270,6 @@ export class ViewportRenderer {
 
   renderNow(): void {
     if (this.#disposed || !this.#started) return;
-    if (this.#logViewOpen) {
-      this.#renderLogView();
-      return;
-    }
     if (this.#menuLines !== null) {
       this.#renderOverlay(this.#menuLines);
       return;
@@ -310,7 +289,6 @@ export class ViewportRenderer {
       this.#renderViewport(buffer);
     }
     if (this.#dirtyChrome || this.#forceFull) {
-      this.#renderCornerLog();
       this.#renderStatusBar();
     }
     this.#renderCursor(cursor);
@@ -321,16 +299,11 @@ export class ViewportRenderer {
   }
 
   #computeFrame(): ViewportFrame {
-    return computeViewportFrame(this.#local, this.#logical, {
-      corner: this.#cornerEnabled && this.#ring.enabled,
-    });
+    return computeViewportFrame(this.#local, this.#logical);
   }
 
   #renderViewport(buffer: IBuffer): void {
     this.#renderSlice(buffer, this.#frame.viewport);
-    if (this.#frame.cornerViewport !== null) {
-      this.#renderSlice(buffer, this.#frame.cornerViewport);
-    }
   }
 
   #renderSlice(
@@ -392,19 +365,6 @@ export class ViewportRenderer {
     }
   }
 
-  #renderCornerLog(): void {
-    const panel = this.#frame.logPanel;
-    if (panel === null || panel.rows <= 0) return;
-    const lines = this.#ring.tail(panel.rows);
-    const first = Math.max(0, panel.rows - lines.length);
-    for (let row = 0; row < panel.rows; row += 1) {
-      const line = lines[row - first] ?? "";
-      const text =
-        line.length > panel.cols ? line.slice(0, panel.cols) : line.padEnd(panel.cols, " ");
-      this.#write(`\x1b[${panel.y + row + 1};${panel.x + 1}H\x1b[2m${text}\x1b[0m`);
-    }
-  }
-
   #renderStatusBar(): void {
     const bar = this.#frame.statusBar;
     if (bar.rows <= 0 || bar.cols <= 0) return;
@@ -450,36 +410,11 @@ export class ViewportRenderer {
     return text.length > width ? text.slice(0, width) : text.padEnd(width, " ");
   }
 
-  #renderLogView(): void {
-    const local = this.#local;
-    if (local.cols <= 0 || local.rows <= 0) return;
-    const contentRows = Math.max(0, local.rows - 1);
-    const total = this.#ring.length;
-    const maxScroll = Math.max(0, total - contentRows);
-    this.#logScroll = Math.min(this.#logScroll, maxScroll);
-    const lines = this.#ring.tail(contentRows, this.#logScroll);
-    this.#write(CLEAR_SCREEN);
-    for (let row = 0; row < contentRows; row += 1) {
-      const line = lines[row] ?? "";
-      const text =
-        line.length > local.cols ? line.slice(0, local.cols) : line.padEnd(local.cols, " ");
-      this.#write(`\x1b[${row + 1};1H\x1b[2m${text}\x1b[0m`);
-    }
-    if (local.rows > 0) {
-      const footer = `LOGS ${total}  scroll ${this.#logScroll}/${maxScroll}  up/down scroll  F11/Esc close`;
-      const text =
-        footer.length > local.cols ? footer.slice(0, local.cols) : footer.padEnd(local.cols, " ");
-      this.#write(`\x1b[${local.rows};1H\x1b[7m${text}\x1b[0m`);
-    }
-    this.#write("\x1b[?25l");
-    this.#forceFull = false;
-  }
-
   #renderOverlay(lines: readonly string[]): void {
     const local = this.#local;
     if (local.cols <= 0 || local.rows <= 0) return;
-    const boxWidth = Math.max(20, Math.min(local.cols, 110));
-    const inner = Math.max(1, boxWidth - 4);
+    const boxWidth = menuBoxWidth(local.cols);
+    const inner = menuInnerWidth(local.cols);
     const content: string[] = [];
     for (const line of lines) {
       if (line.length <= inner) {

@@ -62,7 +62,8 @@ missing/incorrect passcode yields `passcode_required`/`passcode_invalid`/
 4. Binary `SNAPSHOT_TO` → only when `targetId === clientId` and `seq >=
    lastSeq`; reset the terminal, write, then ACK.
 5. `host-exited` / `error{code:"host_exited"}` → show exit state, stop
-   reconnecting. `slow_consumer` → reconnect.
+   reconnecting. `slow_consumer` (including a 4000 `display_size` grid-change
+   eviction) → re-attach and reconnect.
 6. Input: `term.onData` → binary `INPUT` frame. Listeners never send input,
    resize, or ACK.
 7. Resize: FitAddon + ResizeObserver, 250 ms debounce → `resize` control
@@ -78,18 +79,28 @@ viewers/listeners that advertised `capabilities.display.resize = 1`, and it
 stores the new size in the host's `welcome.clients[]` entry so late joiners read
 the current grid.
 
-- The TokiAPI web viewer in this release does **not** advertise
-  `display.resize` and does not handle `display-size`. This is a supported
-  v1.8 behavior: the host's F12 live resize is blocked while a web viewer is
-  connected (the host reports the blocking client), and the web viewer keeps
-  rendering the grid it learned at attach time.
-- A web viewer that joins **after** a resize gets the updated
-  `welcome.clients[].capabilities.display.fixed` and renders the new grid
-  without any change.
+- The host no longer blocks its F12 live resize while an undeclared client is
+  connected. A web viewer/listener that does **not** advertise
+  `display.resize` is treated as a legacy client: after the relay stores the
+  new grid and forwards `display-size` to supporting clients, it sends
+  `error{code:"slow_consumer"}` and closes the connection with code `4000`
+  (reason `display_size`). The page must re-attach, then render the grid from
+  the new `welcome.clients[].capabilities.display.fixed`.
+- `slow_consumer` (4000) is already the reconnect close code in §4.5, so no new
+  close code is involved. Every reconnect must `POST /api/tokimeki/attach`
+  again for a fresh ticket before opening the WebSocket. Reset the “max 5
+  reconnects” counter after a successful `welcome`, otherwise consecutive host
+  resizes can exhaust it; `4004 host_exited` and attach 410 still stop
+  reconnecting. Web listeners receive the same 4000 and follow the same
+  re-attach path instead of staying on the old grid.
+- Eviction is tied to an actual grid change: a host reconnect that resends the
+  same size retires nobody, while a restarted host with a new fixed size does
+  retire undeclared clients. The host/observer/agent roles are never closed.
 - The proxy already passes unknown text control frames through unchanged, so
   `display-size` reaches the browser once the browser opts in; the proxy must
   not strip or rewrite it.
-- Cross-repo follow-up (TokiAPI, not required for 0.1.9): advertise
+- Cross-repo follow-up (TokiAPI, keeps the connection alive across a resize
+  instead of re-attaching): advertise
   `display: { modes: ["viewport"], resize: 1 }` in the viewer/listener hello,
   validate `display-size`, resize the xterm.js/FitAddon logical grid, ignore
   incremental `OUTPUT` until the next matching `SNAPSHOT_TO`, and (viewers

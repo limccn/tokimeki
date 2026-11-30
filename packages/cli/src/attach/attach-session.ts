@@ -233,18 +233,27 @@ class AttachSession {
         ...(this.#config.tunnel === "auto" && !this.#listener
           ? { tunnelKeyMode: this.#config.tunnelKeyMode }
           : {}),
-        ...(this.#config.windowMode === "off"
-          ? {}
-          : {
-              display: {
+        display:
+          this.#config.windowMode === "off"
+            ? {
+                // Raw-terminal attach: there is no local fixed viewport to
+                // rebuild, so `display-size` is ignored locally. Advertising
+                // `resize: 1` still keeps the relay from retiring this client
+                // with 4000 when the host changes its fixed grid. Empty modes
+                // keeps `supportsViewport` false, so terminal-query routing
+                // and welcome metadata stay on the legacy path.
+                modes: [],
+                resize: true,
+              }
+            : {
                 modes: ["viewport"],
                 logPanel: true,
-                // v1.8: this client can rebuild its fixed grid from
-                // `display-size`; the host only live-resizes when every
-                // connected viewer/listener advertises it.
+                // v1.8: this client rebuilds its fixed grid in place from
+                // `display-size`. Clients that do not advertise it are
+                // retired by the relay (close 4000) when the host changes the
+                // grid, then re-attach on the new grid from `welcome`.
                 resize: true,
               },
-            }),
       }),
       logger: this.#logger,
     };
@@ -728,7 +737,7 @@ class AttachSession {
         { id: "reconnect", label: "Reconnect / request a fresh snapshot" },
         { id: "disconnect", label: "Disconnect this viewer/listener" },
         ...(this.#config.logLevel === "debug" && this.#config.logViewRows > 0
-          ? [{ id: "open-logs", label: "Open log view (F11)" }]
+          ? [{ id: "debug-log", label: "Debug log" }]
           : []),
       ],
     };

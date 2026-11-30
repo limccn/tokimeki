@@ -2,10 +2,10 @@
  * Pure viewport geometry.
  *
  * The local terminal is split into a TUI viewport and a one-line status bar.
- * In debug mode on a wide terminal an additional 40x8 log area occupies the
- * bottom-right corner; the TUI viewport then becomes L-shaped (top full-width
- * slice + bottom-left slice) while the camera is computed over the merged
- * (top + corner-height) rectangle.
+ * The corner layout (a 40x8 debug log area in the bottom-right with an
+ * L-shaped TUI viewport) is retained for tests only: since v1.9 the runtime
+ * renderer always uses the plain rectangular layout and shows debug logs in
+ * the F12 banner.
  */
 
 export interface TerminalSize {

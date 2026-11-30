@@ -98,33 +98,46 @@ describe("ViewportRenderer", () => {
     expect(output).not.toContain("session-token");
   });
 
-  it("reserves a bottom-right log area on wide terminals only", () => {
-    const wide = createRenderer(140, 50, { cols: 10, rows: 3 }, 8);
-    wide.renderer.start();
-    wide.renderer.appendLog("debug line 1");
-    wide.renderer.renderNow();
-    const wideOutput = wide.text();
-    expect(wideOutput).toContain("debug line 1");
-    expect(wideOutput).toContain("\x1b[2m");
-    expect(wideOutput).toContain("\x1b[42;101H"); // corner log origin (0-based 41/100)
+  it("keeps the main screen rectangular on wide terminals and never paints logs", () => {
+    const { renderer, text } = createRenderer(140, 50, { cols: 10, rows: 3 }, 8);
+    renderer.start();
+    renderer.appendLog("debug line 1");
+    renderer.renderNow();
 
-    const narrow = createRenderer(100, 30, { cols: 10, rows: 3 }, 8);
-    narrow.renderer.start();
-    narrow.renderer.appendLog("no bottom panel");
-    narrow.renderer.renderNow();
-    expect(narrow.text()).not.toContain("no bottom panel");
+    const frame = renderer.layout.frame;
+    expect(frame.mode).toBe("narrow");
+    expect(frame.logPanel).toBeNull();
+    expect(frame.cornerViewport).toBeNull();
+    expect(frame.viewport).toEqual({ x: 0, y: 0, cols: 140, rows: 49 });
+    expect(frame.mergedViewport).toEqual({ x: 0, y: 0, cols: 140, rows: 49 });
+    expect(text()).not.toContain("debug line 1");
+    expect(text()).toContain("tokimeki");
   });
 
-  it("switches corner layout with 120/118 hysteresis", () => {
+  it("does not re-enable the corner layout after a resize", () => {
     const { renderer } = createRenderer(100, 30, { cols: 10, rows: 3 }, 8);
     renderer.start();
     expect(renderer.layout.frame.mode).toBe("narrow");
-    renderer.resize({ cols: 124, rows: 30 });
-    expect(renderer.layout.frame.mode).toBe("corner");
-    renderer.resize({ cols: 119, rows: 30 });
-    expect(renderer.layout.frame.mode).toBe("corner");
-    renderer.resize({ cols: 117, rows: 30 });
+    renderer.resize({ cols: 140, rows: 50 });
     expect(renderer.layout.frame.mode).toBe("narrow");
+    expect(renderer.layout.frame.logPanel).toBeNull();
+    renderer.resize({ cols: 119, rows: 30 });
+    expect(renderer.layout.frame.mode).toBe("narrow");
+  });
+
+  it("exposes paged queries over the log ring", () => {
+    const { renderer } = createRenderer(100, 30, { cols: 10, rows: 3 }, 100);
+    for (let index = 0; index < 40; index += 1) renderer.appendLog(`line-${index}`);
+    expect(renderer.logCapacity).toBe(100);
+    expect(renderer.logTotal()).toBe(40);
+    expect(renderer.logPage(3, 0)).toEqual(["line-37", "line-38", "line-39"]);
+    expect(renderer.logPage(3, 2)).toEqual(["line-35", "line-36", "line-37"]);
+    expect(renderer.logPage(5, 39)).toEqual(["line-0"]);
+
+    const disabled = createRenderer(100, 30, { cols: 10, rows: 3 }, 0);
+    disabled.renderer.appendLog("ignored");
+    expect(disabled.renderer.logCapacity).toBe(0);
+    expect(disabled.renderer.logTotal()).toBe(0);
   });
 
   it("shows the crop camera in the status bar", async () => {
@@ -186,23 +199,6 @@ describe("ViewportRenderer", () => {
     created.push({ renderer, mirror });
     renderer.start();
     expect(text()).toContain("f12:menu");
-  });
-
-  it("renders the full-screen log view and scrolls through the ring", () => {
-    const { renderer, text } = createRenderer(100, 30, { cols: 10, rows: 3 }, 100);
-    renderer.start();
-    for (let index = 0; index < 40; index += 1) {
-      renderer.appendLog(`line-${index}`);
-    }
-    renderer.setLogView(true);
-    expect(text()).toContain("LOGS 40");
-    expect(text()).toContain("line-39");
-    const before = text().length;
-    renderer.scrollLogBy(1);
-    expect(text().slice(before)).toContain("scroll 1/");
-    renderer.setLogView(false);
-    renderer.renderNow();
-    expect(text()).toContain("view:fit");
   });
 
   it("repaints after a resize without changing the logical grid", async () => {

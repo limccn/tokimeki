@@ -42,8 +42,9 @@
  *                            `TOKIMEKI_WINDOW_SIZE=100x30`): require the host PTY
  *                            to stay fixed across viewer attach/resize, assert
  *                            viewer status bars, cursor-following crops, mouse
- *                            translation, and the debug log panel. Also runs the
- *                            F12 overlay checks unless E2E_INVITE=0.
+ *                            translation, and the F12 banner debug log page.
+ *                            Also runs the F12 overlay/log-page/F11 checks unless
+ *                            E2E_INVITE=0.
  *   E2E_INVITE=0             skip the F12 viewer-config overlay checks
  *   E2E_CONFIG=1             start the host from TOKIMEKI_CONFIG JSON only
  *                            (explicit env still wins) and assert PTY scrub
@@ -431,6 +432,17 @@ function waitForLog(state, needle, timeout = timeoutMs, label = needle) {
   return waitForCheck(state, () => logIncludes(state.output, needle), timeout, label);
 }
 
+/** Only match output produced after `from` (menu steps repeat the same text). */
+function waitForFreshLog(state, from, needle, timeout = timeoutMs, label = needle) {
+  return waitForCheck(state, () => logIncludes(state.output.slice(from), needle), timeout, label);
+}
+
+/** Latest fixture INPUTS counter rendered on a mirrored screen. */
+function latestInputCount(state) {
+  const match = lastNormalizedMatch(state, /INPUTS=(\d+)/g);
+  return match === null ? 0 : Number(match[1]);
+}
+
 /** Search only the tail so multi-megabyte burst output stays cheap to scan. */
 function waitForRecent(state, needle, timeout = timeoutMs, label = needle) {
   return waitForCheck(state, () => state.output.slice(-262_144).includes(needle), timeout, label);
@@ -529,8 +541,15 @@ async function main() {
   pass("host PTY started fake TUI");
   // Over a high-latency link the host can take several reconnect attempts to
   // register. Starting a viewer before the session exists produces a fatal
-  // invalid_session, so wait for the host's relay welcome first.
-  await waitFor(host, "relay ready:", timeoutMs, "host relay ready");
+  // invalid_session, so wait for the host's relay welcome first. The fixed
+  // host viewport routes logger output to the banner ring, so its readiness
+  // signal is the status bar's relay state rather than a stderr log line.
+  await waitForLog(
+    host,
+    windowMode ? "relay=ready" : "relay ready:",
+    timeoutMs,
+    "host relay ready",
+  );
   pass("host connected to relay");
 
   let windowBaseline = null;
@@ -611,19 +630,25 @@ async function main() {
     await waitForLog(host, "viewers=2", timeoutMs, "host viewers status");
     await waitForLog(host, "f12:menu", timeoutMs, "host invite hint");
     await waitForLog(host, "view:fit", timeoutMs, "host fit status");
-    if (!host.output.includes("\x1b[2m")) {
-      throw new Error("debug log panel did not render");
-    }
     await waitForLog(attach1, "view:80x23@", timeoutMs, "attach1 crop status");
     await waitForLog(attach2, "view:fit", timeoutMs, "attach2 fit status");
     assertFixedHost(host, windowBaseline, "after two viewers attached");
-    pass("host status bar, debug log panel, and viewer crop/fit status verified");
+    pass("host status bar and viewer crop/fit status verified (no corner log area)");
 
     if (inviteCheck) {
+      const menuFrom = host.output.length;
       host.child.write("\x1b[24~");
-      await waitForLog(host, "TOKIMEKI CONNECTION", 20_000, "connection menu");
-      await waitForLog(host, "session token (viewer capability):", 20_000, "menu token line");
-      await waitForLog(host, "c: copy config", 20_000, "menu copy hint");
+      await waitForFreshLog(host, menuFrom, "TOKIMEKI CONNECTION", 20_000, "connection menu");
+      await waitForFreshLog(
+        host,
+        menuFrom,
+        "session token (viewer capability):",
+        20_000,
+        "menu token line",
+      );
+      await waitForFreshLog(host, menuFrom, "Debug log", 20_000, "menu debug log item");
+      await waitForFreshLog(host, menuFrom, "Resize hosted window", 20_000, "menu resize item");
+      await waitForFreshLog(host, menuFrom, "d logs", 20_000, "menu key hint");
       host.child.write("c");
       await waitFor(host, "\x1b]52;c;", 20_000, "OSC 52 copy");
       host.child.write("x");
@@ -637,11 +662,58 @@ async function main() {
       await new Promise((r) => setTimeout(r, 300));
       attach1.child.write("post-invite-e2e\r");
       await waitForLog(attach1, "ECHO:post-invite-e2e", 20_000, "post-invite input");
-      host.child.write("[23~");
-      await waitForLog(host, "LOGS", 20_000, "F11 log view");
-      host.child.write("[23~");
+      pass("F12 menu opened, copied via OSC 52, consumed keys, and closed");
+
+      // F11 is no longer a local shortcut: with the banner closed its bytes
+      // reach the hosted program, and with the banner/log page open they are
+      // consumed. `d` opens the in-banner debug log page (debug + ring > 0).
+      let inputs = latestInputCount(host);
+      host.child.write("\x1b[23~");
+      await waitForCheck(
+        host,
+        () => latestInputCount(host) > inputs,
+        20_000,
+        "F11 forwarded to the PTY",
+      );
+      await waitForLog(host, "LAST_INPUT=?[23~", 20_000, "F11 reached the hosted program");
+      pass("F11 was ordinary input while the banner was closed");
+
+      const logMenuFrom = host.output.length;
+      host.child.write("\x1b[24~");
+      await waitForFreshLog(host, logMenuFrom, "TOKIMEKI CONNECTION", 20_000, "menu reopen");
+      inputs = latestInputCount(host);
+      host.child.write("\x1b[23~");
+      await new Promise((r) => setTimeout(r, 400));
+      if (latestInputCount(host) !== inputs) {
+        throw new Error("F11 reached the PTY while the banner was open");
+      }
+      const logFrom = host.output.length;
+      host.child.write("d");
+      await waitForFreshLog(host, logFrom, "TOKIMEKI  debug log", 20_000, "banner log page");
+      await waitForFreshLog(host, logFrom, "newest", 20_000, "newest log page");
+      await waitForFreshLog(host, logFrom, "PgUp older page", 20_000, "log page footer");
+      inputs = latestInputCount(host);
+      host.child.write("d");
+      host.child.write("\x1b[5~"); // PgUp
+      host.child.write("\x1b[6~"); // PgDn
+      await new Promise((r) => setTimeout(r, 400));
+      if (latestInputCount(host) !== inputs) {
+        throw new Error("log-page keys reached the PTY");
+      }
+      host.child.write("\x1b");
+      await waitForFreshLog(host, logFrom, "TOKIMEKI CONNECTION", 20_000, "log page Esc back");
+      host.child.write("\x1b");
       await new Promise((r) => setTimeout(r, 300));
-      pass("F12 menu opened, copied via OSC 52, consumed keys, closed; F11 log view toggled");
+      inputs = latestInputCount(host);
+      host.child.write("d");
+      await waitForCheck(
+        host,
+        () => latestInputCount(host) > inputs,
+        20_000,
+        "d forwarded to the PTY",
+      );
+      await waitForLog(host, "ECHO:d", 20_000, "d reached the hosted program");
+      pass("F12 -> d log page, PgUp/PgDn, two-level Esc, and d pass-through verified");
     }
 
     attach1.child.resize(120, 40);
@@ -894,13 +966,21 @@ async function main() {
   // Ctrl-C may arrive as a stdin byte or as a ConPTY SIGINT. In both cases the
   // fake TUI exits 0 and the host reports PTY exit; final PTY output can be
   // dropped by ConPTY during teardown, so assert the lifecycle signal rather
-  // than the fixture's diagnostic marker.
+  // than the fixture's diagnostic marker. With the fixed viewport active the
+  // host logger writes `PTY exited` to the banner ring, so the viewer's
+  // `host exited` line is the observable signal; otherwise check the log line.
   attach2.child.write("\u0003");
-  await waitFor(host, "PTY exited (code=0)", 15_000);
+  await waitFor(attach2, "host exited (code=0)", Math.min(timeoutMs, 60_000));
+  if (!windowMode) {
+    await waitFor(host, "PTY exited (code=0)", 15_000);
+  }
+  const hostExit = await waitExit(host, 15_000);
+  if (hostExit.exitCode !== 0) {
+    throw new Error(`host exit code ${hostExit.exitCode}`);
+  }
   // A half-open viewer connection may only notice the lost host-exited after
   // its heartbeat timeout (2.5 intervals). Allow it to reconnect and receive
   // the persisted host-exit replay.
-  await waitFor(attach2, "host exited (code=0)", Math.min(timeoutMs, 60_000));
   await waitFor(attach3, "host exited (code=0)", Math.min(timeoutMs, 60_000));
   if (listener !== null) {
     await waitFor(listener, "host exited (code=0)", Math.min(timeoutMs, 60_000));

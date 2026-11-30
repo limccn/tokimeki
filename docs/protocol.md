@@ -22,10 +22,13 @@
 - v1.1 F1 可选扩展：`tunnel` capability 与 `TUNNEL 0x06` 内层 AEAD/ARQ 记录。F1
   首版只在 P2P unreliable/unordered DataChannel 上运行；relay 数据路径保持 v1 帧
   与流控，收到 `TUNNEL`/`TUNNEL_TO` 仍返回 `not_implemented`。未协商时保持 v1 行为。
-- v1.8 追加扩展（0.1.9）：`display-size` 控制消息与 `display.resize` capability，
-  允许固定网格 host 在会话中更新 PTY 尺寸；relay 只转发给声明支持的
-  viewer/listener，并在 `welcome.clients[].capabilities.display.fixed` 中保存新尺寸
-  供晚加入的旧客户端读取。不提升 `v`。
+- v1.8 追加扩展（0.1.9；F12 更新补充驱逐语义）：`display-size` 控制消息与
+  `display.resize` capability，允许固定网格 host 在会话中更新 PTY 尺寸；relay
+  把「最后一次对外生效 grid」持久化到 session metadata，只转发给声明支持的
+  viewer/listener，并在 grid 实际变化时以 `slow_consumer` + 关闭码 `4000`
+  （reason `display_size`）驱逐未声明者。新尺寸同时写入 host attachment，供晚
+  加入的客户端从 `welcome.clients[].capabilities.display.fixed` 读取。不提升
+  `v`。
 - v1 只定义、不实现：`TUNNEL_TO` 应用层隧道定向投递、`tunnel`/`peerRelay`
   capabilities 的 relay 行为、Agent 运行时。收到 `TUNNEL_TO` 时返回 `not_implemented`。
 - 破坏性变更必须提升 `v`。向后兼容的新增字段可以保留 `v: 1`；旧实现必须忽略未知字段。
@@ -149,9 +152,15 @@ v1 的 seq 互通范围是 `0..9007199254740991`（`2^53-1`）。线上字段仍
 - `hello.cols` / `hello.rows` / `resize.cols` / `resize.rows`：整数，范围 `1..10000`，且 `cols * rows <= 4_000_000`。
 - `display-size`（v1.8 追加）：host 唯一发送者，表示会话固定逻辑网格变更。
   `cols`/`rows` 与 `resize` 使用同一尺寸约束；viewer/listener 发送返回
-  `invalid_role`，超限返回 `invalid_message`。relay 将新尺寸写入 host attachment，
-  只广播给在 hello 中声明 `capabilities.display.resize = 1` 的 viewer/listener；
-  observer/agent 与未声明支持的旧客户端不会收到。broadcast 后 host 应调度新快照。
+  `invalid_role`，超限返回 `invalid_message`。relay 将新尺寸写入 host
+  attachment，并更新 `session_meta` 里「最后一次对外生效 grid」；消息只广播给
+  在 hello 中声明 `capabilities.display.resize = 1` 的 viewer/listener，
+  observer/agent 与未声明支持的旧客户端不会收到。只有新 grid 与该持久值不同
+  时，relay 才在保存并广播之后对未声明的 viewer/listener 发送
+  `error{code:"slow_consumer"}` 并以关闭码 `4000`（reason `display_size`）断开；
+  host/observer/agent 永不因此关闭。host 重连发送的同尺寸 repair 不驱逐任何
+  人；host 带新尺寸重启时，hello 的 `display.fixed` 不会覆盖持久值，随后 repair
+  的 `display-size` 仍判定为 changed 并驱逐旧客户端。host 在发送后应调度新快照。
   该消息不改变 `resize`（viewer 本地终端尺寸）的语义，也不新增错误码。
 - `capabilities`：见 §4.4。
 - `welcome.iceProvider`：`coturn`、`static`、`cloudflare`、`stun`。
@@ -197,10 +206,14 @@ v1 的 seq 互通范围是 `0..9007199254740991`（`2^53-1`）。线上字段仍
 
 v1.8 的 `display-size` 也走 `display`：host 在 `hello` 声明 `display.resize: 1`；
 viewer/listener 声明 `display.resize: 1` 才会收到实时更新。relay 在 `welcome`
-的 `capabilities.display.resize` 中广告支持。host 只能在 relay 支持且当前所有
-viewer/listener 都声明支持时应用 live resize；旧客户端连接会阻止 host 应用，
-晚加入的旧客户端仍从更新后的 `welcome.clients[].capabilities.display.fixed`
-按新 grid 渲染。`display.resize` 的未知值忽略，仅值 `1` 视为支持。
+的 `capabilities.display.resize` 中广告支持。host 应用 live resize 只要求本地
+固定窗口启用、relay ready，并且 relay 广告 `display.resize`；已连接客户端不再
+阻止应用。声明支持的客户端原地重建 grid；未声明支持的 viewer/listener 由 relay
+在 grid 实际变化时以 `slow_consumer` + `4000` 驱逐，随后重新 attach 并从更新后
+的 `welcome.clients[].capabilities.display.fixed` 按新 grid 渲染。
+`display.resize` 的未知值忽略，仅值 `1` 视为支持。`TOKIMEKI_WINDOW=off` 的
+viewer 声明 `modes: []` + `resize: 1`，收到 `display-size` 后只忽略（没有固定
+viewport），因此不会被当作旧客户端驱逐。
 
 `display.terminalQueries:"host"` 表示由 host mirror 回答终端查询。新 viewer 看到该
 字段时不得把本地 mirror 生成的查询回复发给 host；旧 host 没有该字段时，viewer 可
@@ -446,12 +459,16 @@ viewer                     relay / DO                         host
    `SNAPSHOT_TO`，之后按 `TOKIMEKI_LISTENER_SNAPSHOT_MS`（默认 1000ms，250..60000）
    周期发送；不暂停 PTY、不增加 viewer 序号/ACK 状态。listener 清屏后应用快照，
    忽略 `seq < lastSeq` 的旧快照；周期快照自然覆盖丢失的中间画面。
-8. 固定网格 live resize（v1.8）：host 先更新 PTY/mirror，再发送 `display-size`，
-   然后为所有 viewer/listener 调度新快照；该轮恢复快照走 relay（与
-   `display-size` 共享 socket 顺序）。支持 `display.resize` 的 viewer/listener
-   收到 `display-size` 后重建本地 grid，并在匹配的 `SNAPSHOT_TO` 到达前忽略
-   `OUTPUT`（仍正常 ACK relay 字节）。viewer 迟迟收不到快照时可在 1s 后请求
-   `resync`；listener 只等待下一次周期快照，不发送任何请求。
+8. 固定网格 live resize（v1.8）：host 先更新 PTY/mirror，再把 `display-size`
+   发给 relay，然后为所有 viewer/listener 调度新快照；该轮恢复快照走 relay
+   （与 `display-size` 共享 socket 顺序）。relay 保存新 grid 并转发给声明
+   `display.resize` 的 viewer/listener；若 grid 与该会话最后一次对外生效值不同，
+   未声明的 viewer/listener 在广播之后被 `slow_consumer` + `4000`（reason
+   `display_size`）断开并重新 attach；host 重连发送的同尺寸 repair 不驱逐。
+   声明支持的客户端收到 `display-size` 后重建本地 grid，并在匹配的
+   `SNAPSHOT_TO` 到达前忽略 `OUTPUT`（仍正常 ACK relay 字节）。viewer 迟迟
+   收不到快照时可在 1s 后请求 `resync`；listener 只等待下一次周期快照，不发送
+   任何请求。
 
 ### 6.3 背压
 
@@ -461,9 +478,10 @@ viewer                     relay / DO                         host
 - P2P 切换的 DC `SNAPSHOT` 不产生 relay ACK；relay 的 pause 由 host 的 `transport{state:"ready"}` 清除（SessionDO 已有行为）。若之后回退 relay，host 发送的 `SNAPSHOT_TO` 仍按上一条 ACK 并清除之前的未确认字节。
 - `ack` 是应用层流控；WebSocket 层还可以使用文本 `ping`/`pong` 自动响应。
 - listener 不参与背压：relay 不为其记录 `pendingAcks`/`unackedBytes`/`droppedBytes`，
-  不发送 `pause`/`resume`，也不会以 `slow_consumer` 关闭 listener。listener socket
-  缓冲过高时 relay 只丢弃该次 `SNAPSHOT_TO`，等待下一次周期快照。
-- `error{code:"slow_consumer"}` 表示客户端长期不确认，relay 可关闭该连接；关闭码 `4000`。
+  不发送 `pause`/`resume`，也不会因背压以 `slow_consumer` 关闭 listener（固定网格
+  变更的驱逐是另一条路径，见 §6.2 第 8 条）。listener socket 缓冲过高时 relay 只
+  丢弃该次 `SNAPSHOT_TO`，等待下一次周期快照。
+- `error{code:"slow_consumer"}` 表示客户端长期不确认，relay 可关闭该连接；关闭码 `4000`。v1.8 起同一错误码/关闭码也用于固定网格变更：未声明 `display.resize` 的 viewer/listener 在 grid 实际变化时收到 `slow_consumer`，并以 reason `display_size` 关闭（不发 `host-exited`，也不关闭 host/observer/agent）。
 
 ## 7. 传输选择与 ICE
 
@@ -660,7 +678,7 @@ v2h  = HKDF-Expand(prk, "tokimeki-tunnel-v1/viewer-to-host", 32)
 | `session_full` | 会话客户端数达到上限 |
 | `host_offline` | host 不在线，无法路由 |
 | `host_exited` | host 进程已退出 |
-| `slow_consumer` | 客户端长期不确认，触发背压上限 |
+| `slow_consumer` | 客户端长期不确认触发背压上限；或固定网格变更后未声明 `display.resize` 的 viewer/listener 被驱逐 |
 | `transport_failed` | P2P/TURN 传输失败 |
 | `internal` | 未分类内部错误 |
 | `passcode_required` | 会话要求 passcode，但 viewer/listener 未提交 |
@@ -686,7 +704,7 @@ v2h  = HKDF-Expand(prk, "tokimeki-tunnel-v1/viewer-to-host", 32)
 | `protocolError` | 1002 | 协议错误 |
 | `messageTooBig` | 1009 | 消息超限 |
 | `internalError` | 1011 | 内部错误 |
-| `slowConsumer` | 4000 | 慢客户端 |
+| `slowConsumer` | 4000 | 慢客户端；或固定网格变更后未声明 `display.resize` 的 viewer/listener 被驱逐（reason `display_size`） |
 | `unauthorized` | 4001 | 认证失败 |
 | `sessionFull` | 4002 | 会话满 |
 | `invalidMessage` | 4003 | 非法控制消息 |
@@ -785,6 +803,14 @@ npm test -- packages/protocol
 - v1.1 F0 使用 capability-gated `FRAGMENT 0x08` 与 P2P `SNAPSHOT`；未声明分片的 v1 peer 仍走 relay 快照，不会收到 fragment。新增帧类型/可选字段保持 `v: 1`；删除字段、改变既有帧布局或语义才提升主版本。
 - v1.1 F2 将 `listener` 激活为只读 snapshot-only 角色，并新增可选 `peer-joined.role`。未带 `role` 的旧 `peer-joined` 按 viewer 处理；旧 relay 对 listener 返回 `not_implemented`，v1.1 客户端必须报错而非降级。v1.1 relay + pre-v1.1 host 时，host 会把 listener 当 viewer 处理并可能尝试被 relay 拒绝的 P2P 信令；完整 listener 服务需要 v1.1 host。新增可选字段/角色保持 `v: 1`。
 - v1.1 F1 增加 capability-gated `tunnel` 与 P2P-only `TUNNEL 0x06` 内层记录。未声明/不匹配的 peer 不建立隧道，继续 v1 P2P/relay；relay 永不转发 TUNNEL。session-token keyMode 可被 relay 推导，只有 shared-secret 模式可声明 relay-blind。新增可选 capability/帧内层保持 `v: 1`。
-- v1.8 增加 host-only `display-size` 与 `display.resize` capability。旧 relay 不返回该 capability 时 host 不发送 `display-size`；旧 viewer/listener 不声明支持时 host 阻止 live resize（避免已连接客户端 grid 失配）。晚加入的旧客户端通过更新后的 `welcome.clients[].capabilities.display.fixed` 按新 grid 渲染。新增可选能力/消息保持 `v: 1`。
+- v1.8 增加 host-only `display-size` 与 `display.resize` capability。relay 把最后
+  一次对外生效 grid 持久化到 session metadata：只有实际变化才驱逐未声明支持的
+  viewer/listener（`slow_consumer` + `4000`，reason `display_size`），同尺寸 host
+  重连 repair 不驱逐，host/observer/agent 永不关闭。host 不再要求所有客户端声明
+  支持；旧 relay 不返回该 capability 时 host 不发送 `display-size`，也不驱逐。
+  晚加入的旧客户端通过更新后的 `welcome.clients[].capabilities.display.fixed`
+  按新 grid 渲染。旧 CLI 把 4000 当作 fatal（exit 1），需升级/重启；web viewer
+  按自身契约重新 attach。relay 与 CLI 应成对升级（relay 先行）。新增可选能力/
+  消息保持 `v: 1`。
 - token、TURN secret、credential、终端内容不得进入日志、错误消息、URL 或 `hello`。
 - 所有长度限制以字节计（UTF-8），除非明确写为字符。

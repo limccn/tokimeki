@@ -448,6 +448,37 @@ describe("attach fixed-grid live resize", () => {
   });
 });
 
+describe("attach with TOKIMEKI_WINDOW=off", () => {
+  it("advertises display.resize without a viewport and ignores display-size", async () => {
+    const { client, done } = makeSession("viewer", { windowMode: "off" });
+    await waitFor(() => client.options.role !== undefined && client.started);
+
+    // A raw-terminal attach has no fixed viewport to rebuild, but it still
+    // advertises resize so the relay does not retire it with 4000 when the host
+    // changes its fixed grid. Empty modes keeps supportsViewport false, so
+    // terminal-query routing and welcome metadata stay on the legacy path.
+    expect(client.options.capabilities.display).toEqual({ modes: [], resize: 1 });
+    expect(client.options.capabilities.display?.logPanel).toBeUndefined();
+
+    client.emitWelcome(welcomeMessage());
+    const controlsBefore = client.controls.length;
+
+    client.emitMessage({ v: PROTOCOL_VERSION, type: "display-size", cols: 132, rows: 43 });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    // No viewport exists, so the message is ignored: the client stays
+    // connected and sends no resize, ACK, or error control for it.
+    expect(client.stopped).toBe(false);
+    expect(client.controls.length).toBe(controlsBefore);
+    expect(client.controls.some((control) => (control as { type?: string }).type === "error")).toBe(
+      false,
+    );
+
+    client.emitMessage({ v: PROTOCOL_VERSION, type: "host-exited", exitCode: 0 });
+    await expect(done).resolves.toBe(0);
+  });
+});
+
 describe("attach sizing safety", () => {
   it("does not send hello dimensions or resize from a non-TTY attach", async () => {
     const { client, done } = makeSession("viewer", {}, { stdout: false });
