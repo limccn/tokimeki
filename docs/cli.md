@@ -247,9 +247,9 @@ The F12 menu's “Resize hosted window” editor works for fixed TUI windows. Th
 editor starts from the current grid and supports:
 
 - left/right ±1 column, up/down ±1 row, PgUp/PgDn ±10 rows;
-- presets `a` = 80x24, `b` = 120x40, `c` = 160x48, and `m` = 40x80 (phone
-  portrait). A preset only writes the numbers; the arrow keys still adjust them
-  afterwards;
+- presets `a` = 80x24, `b` = 120x40, `c` = 160x48, `m` = 60x48 (phone
+  portrait), and `l` = 120x18 (phone landscape). A preset only writes the
+  numbers; the arrow keys still adjust them afterwards;
 - Enter applies. On a fixed host the size page stays open and reports the
   outcome, for example `applied 120x40 · 2 live · 1 reconnecting`,
   `applied 120x40 · already current`, or `pending 120x40 · ...` while a

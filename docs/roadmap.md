@@ -445,7 +445,7 @@ config/history 清理，以及 relay/TokiAPI TTL/撤销契约。
   F12 banner 内，`d` 打开、PgUp/PgDn 整页、Esc 回菜单、F12/Ctrl-] 关闭。
 - F11 不再是本地快捷键：菜单关闭时按普通输入转发，打开时被消费。日志页只在
   `TOKIMEKI_LOG_LEVEL=debug` 且 `TOKIMEKI_LOG_VIEW_ROWS>0` 时存在。
-- 尺寸页新增 `a`(80x24)/`b`(120x40)/`c`(160x48)/`m`(40x80) 预设；fixed host 的
+- 尺寸页新增 `a`(80x24)/`b`(120x40)/`c`(160x48)/`m`(60x48 竖屏)/`l`(120x18 横屏) 预设；fixed host 的
   Enter 保持尺寸页并显示 `applied ... · N live · M reconnecting` /
   `already current` / `pending`，非 fixed 仍关闭后应用。
 - 门闩只要求固定窗口启用、relay ready 且 relay 广告 `display.resize`。relay 把

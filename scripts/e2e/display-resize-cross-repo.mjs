@@ -31,7 +31,7 @@
  *      from attach/cli) + CLI listener (opaque session token + --listen).
  *   2. Two web viewers through the TokiAPI WS proxy with real attach tickets:
  *      one declares `display.resize = 1`, one is a legacy client without it.
- *   3. The host applies the F12 `m` preset (40x80). The modern web viewer
+ *   3. The host applies the F12 `m` preset (60x48). The modern web viewer
  *      receives `display-size`, ignores gated OUTPUT until its matching
  *      SNAPSHOT_TO, then applies the new grid and stays connected. The legacy
  *      web viewer receives `error{code:"slow_consumer"}` and close 4000
@@ -39,7 +39,7 @@
  *      rebuild in place. Host/observer/agent are never closed and no
  *      host-exited is sent.
  *   4. The legacy client re-attaches with a fresh ticket: its welcome already
- *      carries `display.fixed = 40x80` and it is not evicted again.
+ *      carries `display.fixed = 60x48` and it is not evicted again.
  *   5. Host Ctrl-C → the web viewer receives host-exited (or 4004); a bogus
  *      invite code still returns attach 410 (no reconnect).
  *
@@ -60,7 +60,7 @@
  *   E2E_TIMEOUT_MS          default 90000
  *   E2E_CLI_ENTRY           default packages/cli/dist/index.js
  *   E2E_START_SIZE          fixed host grid (default 120x40)
- *   E2E_TARGET_SIZE         size applied through the F12 `m` preset (default 40x80)
+ *   E2E_TARGET_SIZE         size applied through the F12 `m` preset (default 60x48)
  *   E2E_DUMP_DIR            write redacted failure dumps here
  */
 
@@ -83,8 +83,8 @@ const relayUrl = (process.env.TOKIMEKI_RELAY_URL ?? "ws://127.0.0.1:8788").repla
 const timeoutMs = Number(process.env.E2E_TIMEOUT_MS ?? 90_000);
 const dumpDir = process.env.E2E_DUMP_DIR;
 const startSize = parseSize(process.env.E2E_START_SIZE ?? "120x40", "E2E_START_SIZE");
-const targetSize = parseSize(process.env.E2E_TARGET_SIZE ?? "40x80", "E2E_TARGET_SIZE");
-const preset = { cols: 40, rows: 80 };
+const targetSize = parseSize(process.env.E2E_TARGET_SIZE ?? "60x48", "E2E_TARGET_SIZE");
+const preset = { cols: 60, rows: 48 };
 
 const F12 = "\x1b[24~";
 const tokiApiOrigin = new URL(tokiApiBase).origin;
@@ -103,7 +103,7 @@ if (startSize.cols === targetSize.cols && startSize.rows === targetSize.rows) {
   process.exit(2);
 }
 if (preset.cols !== targetSize.cols || preset.rows !== targetSize.rows) {
-  console.error("E2E_TARGET_SIZE must be the F12 `m` preset 40x80 in this scenario");
+  console.error("E2E_TARGET_SIZE must be the F12 `m` preset 60x48 in this scenario");
   process.exit(2);
 }
 
@@ -948,7 +948,7 @@ async function main() {
   const expectedLive = 2 + listenerCount;
   const expectedReconnecting = 1;
 
-  // 6. F12 -> resize page -> `m` preset (40x80) -> Enter.
+  // 6. F12 -> resize page -> `m` preset (60x48) -> Enter.
   const { applyFrom } = await drivePresetResize(host, {
     viewers: expectedViewers,
     listeners: listenerCount,
@@ -968,7 +968,7 @@ async function main() {
         (size) => size.cols === targetSize.cols && size.rows === targetSize.rows,
       ),
     20_000,
-    "display-size 40x80",
+    "display-size 60x48",
   );
   await waitWebCheck(
     modern,

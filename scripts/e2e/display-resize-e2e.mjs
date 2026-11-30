@@ -15,14 +15,14 @@
  *   E2E_DUMP_DIR            on failure, write each process's output here
  *   E2E_CLI_ENTRY           CLI entry (default packages/cli/dist/index.js)
  *   E2E_START_SIZE          fixed grid to start with (default 120x40)
- *   E2E_TARGET_SIZE         grid applied through the F12 `m` preset (default 40x80)
+ *   E2E_TARGET_SIZE         grid applied through the F12 `m` preset (default 60x48)
  *   E2E_RESTART_SIZE        fixed grid for the new-size host restart (default 160x48)
  *
  * Scenario:
  *   1. fixed host 120x40 + two CLI viewers + a read-only CLI listener.
  *   2. a raw "legacy" viewer and listener with no `display.resize` capability
  *      join (they stand in for an old CLI or the TokiAPI web viewer).
- *   3. the host resizes to 40x80 through the F12 size page (`m` preset, Enter).
+ *   3. the host resizes to 60x48 through the F12 size page (`m` preset, Enter).
  *      Fixed Enter keeps the page open with
  *      `applied <grid> · N live · M reconnecting`; the PTY changes; declared
  *      clients receive `display-size` and render the new grid; the legacy pair
@@ -69,7 +69,7 @@ const timeoutMs = Number(process.env.E2E_TIMEOUT_MS ?? 60_000);
 const dumpDir = process.env.E2E_DUMP_DIR;
 
 const F12 = "\x1b[24~";
-const PRESET_M = { cols: 40, rows: 80 };
+const PRESET_M = { cols: 60, rows: 48 };
 
 const relayUrl = process.env.TOKIMEKI_RELAY_URL;
 const masterToken = process.env.TOKIMEKI_MASTER_TOKEN;
@@ -81,7 +81,7 @@ const session =
   (useHostToken ? `${hostNamespace}.e2e-resize-${Date.now()}` : `e2e-resize-${Date.now()}`);
 const sessionToken = process.env.TOKIMEKI_SESSION_TOKEN ?? randomBytes(32).toString("base64url");
 const startSize = parseSize(process.env.E2E_START_SIZE ?? "120x40", "E2E_START_SIZE");
-const targetSize = parseSize(process.env.E2E_TARGET_SIZE ?? "40x80", "E2E_TARGET_SIZE");
+const targetSize = parseSize(process.env.E2E_TARGET_SIZE ?? "60x48", "E2E_TARGET_SIZE");
 const restartSize = parseSize(process.env.E2E_RESTART_SIZE ?? "160x48", "E2E_RESTART_SIZE");
 
 function parseSize(raw, label) {
@@ -463,7 +463,7 @@ async function openMenu(host, label = "connection menu") {
 }
 
 /**
- * Open the F12 size page, apply the `m` preset (40x80), adjust the numbers to
+ * Open the F12 size page, apply the `m` preset (60x48), adjust the numbers to
  * `target` with the arrow keys, and press Enter. Fixed hosts keep the page
  * open after Enter, so the caller must close the banner with F12.
  */
@@ -480,7 +480,7 @@ async function driveResizeEditor(host, expectedCounts) {
   await waitForFreshLog(host, from, "TOKIMEKI WINDOW SIZE", 10_000, "resize editor");
   const presetFrom = host.output.length;
   host.child.write("m");
-  await waitForFreshLog(host, presetFrom, "current: 40 x 80", 10_000, "m preset");
+  await waitForFreshLog(host, presetFrom, "current: 60 x 48", 10_000, "m preset");
   const colDelta = targetSize.cols - PRESET_M.cols;
   const rowDelta = targetSize.rows - PRESET_M.rows;
   let keys = "";

@@ -6,6 +6,11 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- F12 size presets: `m` is now 60x48 (phone portrait) and `l` adds 120x18
+  (phone landscape).
+
 ## [0.1.10] - 2026-11-30
 
 ### Added

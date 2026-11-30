@@ -26,8 +26,8 @@
  *   share-url  helper-written 0600 file with the TokiAPI invite URL. Read it,
  *              open it in the browser; it is never printed. Deleted on stop.
  *   resize     write this file -> helper drives the host F12 menu:
- *              item 5 (Resize hosted window) -> `m` preset -> Enter -> 40x80.
- *   resized    helper-written JSON { ok, size:"40x80", at } after the apply.
+ *              item 5 (Resize hosted window) -> `m` preset -> Enter -> 60x48.
+ *   resized    helper-written JSON { ok, size:"60x48", at } after the apply.
  *   stop       write this file -> helper Ctrl-Cs the CLI host, waits for exit,
  *              kills the relay/TokiAPI, restores .dev.vars, deletes share-url
  *              and .dev.vars.bak, and exits 0.
@@ -88,7 +88,7 @@ const devVarsBackup = join(controlDir, ".dev.vars.bak");
 const shareUrlFile = join(controlDir, "share-url");
 const F12 = "\x1b[24~";
 const startSize = { cols: 120, rows: 40 };
-const targetSize = { cols: 40, rows: 80 };
+const targetSize = { cols: 60, rows: 48 };
 
 if (!existsSync(cli)) {
   console.error(`CLI entry not found: ${cli}; run npm run build first`);
@@ -554,7 +554,7 @@ function writeReadyMarker() {
 
 async function applyResize() {
   if (host === null) throw new Error("CLI host is not running");
-  console.log("[hold] resize requested; applying 40x80 through the F12 menu");
+  console.log("[hold] resize requested; applying 60x48 through the F12 menu");
 
   const menuFrom = host.output.length;
   host.child.write(F12);
