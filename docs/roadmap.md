@@ -1,8 +1,9 @@
 # 路线图
 
-> 本文件区分 v1 交付、v1.1 增强、v1.2–v1.7 用户途径/agent 分发与 v2.0
+> 本文件区分 v1 交付、v1.1 增强、v1.2–v1.8.1 用户途径/agent 分发与 v2.0
 > 兼容性工作。
 > **v1.1 与 v2 不属于当前 v1 验收（AC1–AC10）**，未完成不会阻塞 v1 归档。
+> **v1.8.1 已实现并完成 0.1.11 发布准备；tag/publish/生产部署仍待明确授权。**
 
 ## v1（已交付基线）
 
@@ -386,8 +387,10 @@ release 发布仍需单独批准。
 状态：v1.8 的 fixed-resize follow-up 已随 **0.1.9**（tag `v0.1.9`）发布并
 合入 `main`；`main`、`release/0.1.9`、tag `v0.1.9` 均为 `92744588`。
 credential-lifecycle 任务 `.trellis/tasks/11-23-v1-8-credential-lifecycle-hardening`
-（`prd.md` / `design.md` / `implement.md`）仍为 planning，用户 2026-11-26
-决定延后，未启动实现。来源：v1.4 设计安全审计的 deferred lifecycle 项。
+仍为 planning。2026-12-02 只落地了 R4（config/history 可选
+`expiresAt`/`credentialKind`/`savedAt`、过期后不加载已存 token、
+`config purge --yes` / `history purge --yes`）。R1/R2 的修改范围已核对，
+尚未改 TokiAPI 或 relay。来源：v1.4 设计安全审计的 deferred lifecycle 项。
 
 目标：补齐凭证与会话的 **生命周期** 安全边界：撤销、过期、轮换、陈旧
 config/history 清理，以及 relay/TokiAPI TTL/撤销契约。
@@ -445,7 +448,7 @@ config/history 清理，以及 relay/TokiAPI TTL/撤销契约。
   F12 banner 内，`d` 打开、PgUp/PgDn 整页、Esc 回菜单、F12/Ctrl-] 关闭。
 - F11 不再是本地快捷键：菜单关闭时按普通输入转发，打开时被消费。日志页只在
   `TOKIMEKI_LOG_LEVEL=debug` 且 `TOKIMEKI_LOG_VIEW_ROWS>0` 时存在。
-- 尺寸页新增 `a`(80x24)/`b`(120x40)/`c`(160x48)/`m`(40x80) 预设；fixed host 的
+- 尺寸页新增 `a`(80x24)/`b`(120x40)/`c`(160x48)/`m`(60x48 竖屏)/`l`(120x18 横屏) 预设；fixed host 的
   Enter 保持尺寸页并显示 `applied ... · N live · M reconnecting` /
   `already current` / `pending`，非 fixed 仍关闭后应用。
 - 门闩只要求固定窗口启用、relay ready 且 relay 广告 `display.resize`。relay 把
@@ -457,14 +460,118 @@ config/history 清理，以及 relay/TokiAPI TTL/撤销契约。
 - relay 与 CLI 必须成对升级，部署时 relay 先行。`display-resize-e2e.mjs` 与
   `live-e2e.mjs` 已覆盖驱逐、同尺寸/新尺寸 host 重启、banner 日志页与 F11 语义。
 
+## v1.8.1（已实现，2026-12-02；0.1.11 发布准备完成）
+
+状态：功能、help、skill、dsh 同步已完成；版本已 bump 到 **0.1.11**，
+`release:check` 与发布 pre-flight 通过。tag、npm/GitHub Release、生产部署
+仍需单独明确授权。父任务
+`.trellis/tasks/12-02-cli-zero-config-login-host-alias` 的 11 个子任务均已
+完成实现与测试。
+
+交付版本：**0.1.11**（`npm run release:bump -- 0.1.11` + CHANGELOG/文档 +
+`release:check`）。
+
+目标：把 CLI 做到“装完即可用”的交互式匿名 host，并补齐长期缺失的操作与
+agent/harness 入口，同时让 skill 与 `tokimeki-dsh` 和 CLI 功能面重新对齐。
+
+### 前置任务（必须先完成）
+
+1. `12-02-develop-head-review`：审查 `v0.1.10..develop`
+   （`b4c6b71` 手机预设、`a174308` 凭据生命周期/threat model），修复：
+   - 高危：过期保存凭据只删除 `TOKIMEKI_TOKEN`/`TOKIMEKI_SESSION_TOKEN`，
+     未删除 `TOKIMEKI_MASTER_TOKEN`；`loadHostConfig` 仍可回退 master，
+     使过期 Host JWT/namespace token 之后的 master 继续认证；
+   - `[Unreleased]` changelog 缺 credential lifecycle/purge；
+   - README/命令 help/CLI 级 `config purge --yes`、`history purge --yes` 测试；
+   - `purgeHistory` 剥离 token 后残留 lifecycle 元数据；
+   - `docs/deployment.md` 生产状态仍是 2026-11-19 no-JWT 的历史文本；
+   - 复核 `m`=60x48、`l`=120x18 手机预设的一致性。
+2. `12-02-cli-skill-dsh-alignment`：输出 `v0.1.6 → develop` 功能矩阵并更新
+   skill/dsh 的**已发布/已落地**功能：0.1.7 安全加固、0.1.8 pacing/rate
+   limit/lockout/429、0.1.9 fixed resize/`display-size`、0.1.10 F12
+   log page/presets/eviction、`a174308` credential lifecycle/purge；移除
+   “v1.7 rate limiting not shipped”“fixed-grid live resize planned”“0.1.7 is
+   current”等过期声明。新 v1.8.1 功能面留给 skill/dsh sync 子任务。
+
+### 主体交付
+
+- **匿名优先交互式 host**：无 host 凭据 + 默认 hosted relay 时，不再询问
+  “have a host token”，直接给出默认 Yes 的匿名 TokiAPI 会话确认；CLI 调
+  `anon-host`，打印 invite URL；拒绝则引导 `tokimeki login`/env/自建。
+  删除 wizard 的手动 token 输入；daemon 模式禁止匿名、不提示。
+- **`tokimeki login`**：仅 host `TOKIMEKI_TOKEN`（Host JWT 或 namespace
+  token），`/auth/whoami` 校验后写入 `~/.tokimeki/config.json`；拒绝
+  master；不写 session/sessionToken；token 只来自显式 env 或隐藏输入。
+- **`tokimeki host`**：首参数分发；无参数=`claude`；`claude`/`pi`/ACP
+  分发；`--`/未知命令走 `run`；help/version 本地可用；全局 flag 必须在
+  `host` 前。
+- **显式开关**：`--qr`/`--show-qr`（host-only）与
+  `--passcode <value>`（host+attach）。
+  - `--passcode` 是显式 argv 例外：加入 redaction、help/docs 警告，生产
+    推荐 `TOKIMEKI_PASSCODE`；attach 传入时抑制 invite 提示。
+  - QR 为 opt-in、stderr-only、interactive TTY、启动前打印并等待 Enter
+    再进 alternate-screen viewport；daemon/non-TTY 不打印 QR 像素。存在
+    invite URL 时额外打印 `[tokimeki] share URL: <url>` stderr 行（非 TTY
+    也打印），供交互式 PTY harness 解析；不包含 passcode。
+- **Help / agent-harness 契约**：顶层与子命令 help 覆盖全部命令、flags、
+  env/config 优先级、daemon `tokimeki-event: ` JSON v1、stdout/stderr 边界、
+  退出码 0/1/2、host/attach/login 示例；help 不需要 relay 配置/网络/TTY。
+- **生态同步**：`skills/tokimeki/` 与独立仓库 `limccn/tokimeki-dsh` 同步新
+  功能面；skill 保持 prompt-only，dsh 保持 read-only/plan-only；dsh 的
+  anonymous host plan 改为 CLI 交互式流程，attach/share plan 增加
+  passcode/QR 说明；不发布 npm/GitHub Release。
+- **安全/兼容**：不引入 relay `public` namespace；沿用 TokiAPI Host JWT +
+  relay JWKS；passcode 只把 `passcodeRequired` 布尔值发给 TokiAPI；QR/
+  invite/viewer config 不进 stdout、日志或 daemon 事件；daemon 事件 schema
+  不变；不改变 relay/TokiAPI 协议。
+
+### 验收草案
+
+- 匿名交互 host 默认 Yes、无 token 询问；拒绝/自定义 relay 有明确引导。
+- daemon 无配置 exit 2，绝不匿名/不提示。
+- `login` 校验、持久化、master 拒绝、`--config` 拒绝、无 token 泄露。
+- `host` 分发、help 本地直通、`--config` 兼容。
+- `--qr`/`--show-qr` 别名、`--passcode` host+attach、redaction/argv 警告。
+- help 覆盖 agent/harness 契约；skill/dsh 与 help 一致。
+- 前置 review 修复高危机密回退；定向 + 全量 `npm test`、typecheck、lint、
+  build 通过；dsh `npm run verify`/build 通过。
+
+### 发布收尾
+
+- 最终子任务 `12-02-release-0-1-11`：在所有功能/help/skill/dsh 子任务完成后
+  执行：
+  - `npm run release:bump -- 0.1.11`（root/workspaces/精确 protocol 依赖/
+    lockfile）；
+  - `CHANGELOG.md` 的 `[Unreleased]` 移入 `[0.1.11] - YYYY-MM-DD`，补
+    compare/release 链接；
+  - 更新 README/README.zh-CN/CLAUDE/docs 中的 current-release 引用；
+  - `npm run release:check -- 0.1.11` + 发布 pre-flight（build/typecheck/
+    typecheck:relay/lint/test/test:relay/both Wrangler dry-runs/`npm pack
+    --dry-run`）。
+- 本轮完成 bump/check 与 release prep，不自动 tag、publish 或 deploy。
+
+### 不包含
+
+- 自动创建/推送 tag、npm/GitHub Release、生产部署（需单独授权）。
+- relay `public` namespace；daemon 匿名；除 `--qr` 的 stderr
+  `share URL:` 行外的 harness 分享输出（stdout 保持终端字节、daemon 事件
+  不变、无 share 文件）。
+- `login` 支持 master/session token；QR F12 页或独立 `tokimeki share` 命令。
+
+启动条件：用户评审通过并明确通知后，先执行
+`python ./.trellis/scripts/task.py start .trellis/tasks/12-02-develop-head-review`。
+
 ## v2（独立任务）
 
 ### Transport hardening 与多 namespace 设计（P2 暂缓）
 
-- `11-18-v1-1-censorship-resistance-p0-p2`：P0–P2 调研/设计，planning；P1
-  实现已拆到 `11-18-v2-0-p1-tcp-tls-443-transport`，延后到 v2.0 Go/Rust
-  客户端。P2（relay 承载 E2E AEAD，覆盖 `OUTPUT`/`INPUT`/`SNAPSHOT_TO`）
-  **暂缓（postponed，2026-11-23）**，未获用户重新启动前不实现。
+- `11-18-v1-1-censorship-resistance-p0-p2`：P0/P1 调研已写入
+  `docs/censorship-resistance.md`（2026-12-02，基线 `b4c6b71`）。结论：
+  TUN 不是抗审查；relay 仍能看到自己承载的终端字节；受限网络的研究推荐是
+  现有 `TOKIMEKI_P2P=off`（WSS/TLS 443），一般网络保持 auto。未改代码、
+  协议或默认策略。P1 实现仍在 `11-18-v2-0-p1-tcp-tls-443-transport`，延后
+  到 v2.0 Go/Rust 客户端。P2（relay 承载 E2E AEAD）**暂缓（2026-11-23）**，
+  未获用户重新启动前不设计、不实现。
 - `11-18-multi-namespace-design`（pre-P2 设计）：completed；设计稿
   `docs/multi-namespace-design.md` 已交付（2026-11-22/23）。P2 的
   AAD/KeyProvider 必须使用 `namespaceId/sessionId/epoch/keyId`。设计稿

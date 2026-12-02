@@ -74,6 +74,18 @@ npx @limccn/tokimeki --help
 
 ## 快速开始
 
+### 0. 零配置托管路径
+
+没有任何 relay/token 配置时，交互式 host 可以匿名使用 TokiAPI 托管的 relay：
+
+```bash
+tokimeki claude
+# 接受默认 Yes 的 24 小时匿名会话；CLI 会打印 invite URL
+```
+
+匿名会话有限速且没有撤销 API。需要持久凭证时运行一次 `tokimeki login`。
+daemon 模式不会创建匿名会话。
+
 ### 1. 部署 relay
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/limccn/tokimeki)
@@ -126,6 +138,25 @@ tokimeki attach
 
 `tokimeki doctor` 用于检查本地 PTY 与 relay 配置。
 
+### v1.8.1 / CLI 0.1.11：零配置 host、login、host 别名、passcode 与二维码
+
+- **匿名优先**：没有 host 凭证时，交互式 `tokimeki claude` / `tokimeki host`
+  会默认 Yes 提议 24 小时匿名 TokiAPI 会话，CLI 调用 `anon-host` 并只打印一次
+  invite URL。daemon 模式不提供匿名 host。
+- **`tokimeki login`**：从 `TOKIMEKI_TOKEN` 或隐藏输入读取 Host JWT /
+  namespace token，验证 whoami 后写入 `~/.tokimeki/config.json`；拒绝
+  `TOKIMEKI_MASTER_TOKEN`，不打印 token。
+- **`tokimeki host`**：按第一个参数分发；无参数 = claude，未知命令/`--` = run。
+  全局 flag 必须放在 `host` 之前。
+- **`--passcode <value>`**（host/attach）或 `TOKIMEKI_PASSCODE`。flag 会出现在
+  argv（shell history/`ps`/CI），生产环境优先用环境变量。
+- **`--qr` / `--show-qr`**（或 `TOKIMEKI_QR=1`）：在 viewport 前向 stderr
+  打印分享二维码并等待 Enter；存在 invite URL 时同时输出
+  `[tokimeki] share URL: <url>`（非 TTY 也会输出）。stdout/daemon 事件/文件
+  不变，daemon/non-TTY 不打印二维码像素。
+- `tokimeki --help` 现在是 agent/harness 契约：stdout/stderr、daemon 事件、
+  退出码 0/1/2、配置优先级与示例。
+
 ### v1.2：托管认证、分享链接与 Web 终端
 
 该 relay 支持：
@@ -137,8 +168,9 @@ tokimeki attach
   当作不透明字符串，relay 离线验签并跳过 opaque session token 的 hash 比较。
   listener 还需 `X-Tokimeki-Listener: 1`。
 - 可选 **session passcode**：`TOKIMEKI_PASSCODE`（6–128 个可见 ASCII 字符）。
-  host 只发送 PBKDF2-SHA256 verifier；viewer 提交明文，relay 在 5 次失败后锁定
-  30 秒。它与 TokiAPI 会话 token（6–8 位）是两套机制。
+  host 只发送 PBKDF2-SHA256 verifier；viewer 提交明文。0.1.8+ 按 IP 5 次/60 秒
+  锁定 60 秒，并有 per-session 50 次/60 秒的兜底。它与 TokiAPI 会话 token
+  （6–8 位）是两套机制。
 
 [TokiAPI](https://github.com/limccn/TokiAPI) 可以驱动完整流程：`/tokimeki`
 生成 host 命令与一次性分享链接，`/#t-<code>` 打开浏览器终端，
@@ -153,9 +185,14 @@ TokiAPI 代理注入 JWT 并剥离 TURN 凭据。跨仓契约与 e2e 脚本见
 | `tokimeki claude [args...]` | 用 PTY 托管 Claude Code |
 | `tokimeki pi [args...]` | 用 PTY 托管 pi |
 | `tokimeki run -- <cmd...>` | 托管任意 TUI/终端程序 |
+| `tokimeki host [cmd]` | 按第一个参数托管；无参数 = claude |
+| `tokimeki login` | 验证 host token 并写入 `~/.tokimeki/config.json` |
 | `tokimeki attach` | 接入一个已托管会话 |
 | `tokimeki attach --listen` | 只读观看（无输入、ACK 或尺寸变更） |
 | `tokimeki doctor` | 检查 PTY、配置与 relay 连通性 |
+| `tokimeki acp list [--detect]` | 列出 ACP 命令并做只读 PATH 检测 |
+| `tokimeki history [list\|remove\|clear\|purge --yes]` | 查看、清除或清理保存的连接记录 |
+| `tokimeki config purge --yes` | 删除保存的凭证；保留 relay、namespace 与 session |
 
 完整命令/env 参考：[docs/cli.md](docs/cli.md)。
 
@@ -241,6 +278,7 @@ relay、ICE 凭据到期前自动刷新、TURN provider 失败后重试一次再
 - [CLI 使用](docs/cli.md)
 - [Cloudflare relay 部署 + TURN](docs/deploy-cloudflare.md)
 - [线协议](docs/protocol.md)
+- [传输威胁模型（P0/P1 调研）](docs/censorship-resistance.md)
 - [Web 终端 / TokiAPI 代理契约](docs/web-viewer.md)
 - [生产部署说明](docs/deployment.md)
 - [AI 助手技术指南](CLAUDE.md)
@@ -249,11 +287,10 @@ relay、ICE 凭据到期前自动刷新、TURN provider 失败后重试一次再
 
 ## 状态
 
-`0.1.10` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`），以及 post-0.1.9 F12 更新（relay 对未声明客户端 4000 驱逐、F12 预设、banner 调试日志页、移除 corner/F11 全屏日志）。
-（Host/Session JWT、passcode、分享链接与 Web 终端集成）。从
+`0.1.11` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新，以及 v1.8.1 零配置表面（匿名优先 host、`tokimeki login`、`tokimeki host`、`--passcode`、可选 `--qr`/`--show-qr` 与 stderr share URL 行、agent/harness help）。从
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) 安装（同时镜像到 GitHub
 Packages，见 [docs/release.md](docs/release.md)），或查看
-[v0.1.10 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.10)。
+[v0.1.11 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.11)。
 P2P 直连是尽力而为；TURN 或 Worker relay 是可靠回退。已知限制与 v1.1
 功能演进见 [CHANGELOG.md](CHANGELOG.md) 与 [`CLAUDE.md`](CLAUDE.md)。
 

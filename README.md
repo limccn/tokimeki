@@ -44,10 +44,15 @@ keyboard control.
   Goose, and Amp are allow-listed by default (`tokimeki codex`), with
   `tokimeki acp list [--detect]` and `tokimeki run -- <cmd>` as the escape
   hatch. Detection is read-only PATH scanning; no binary is executed.
-- **Guided onboarding.** doctor-first host/attach wizards, TokiAPI anonymous
-  host, `--config tokimeki-config.json`, `tokimeki attach <share-url>`,
+- **Zero-config onboarding.** Interactive `tokimeki claude` / `tokimeki host`
+  with no credential offers a default-yes anonymous TokiAPI session; a host
+  token can be saved once with `tokimeki login`. Also supports
+  `--config tokimeki-config.json`, `tokimeki attach <share-url>`,
   `~/.tokimeki/config.json`/history (explicit save, 0600), and daemon-mode
   structured events for harnesses.
+- **Explicit sharing switches.** `--passcode <value>` for host/attach (or
+  `TOKIMEKI_PASSCODE`) and opt-in `--qr`/`--show-qr` to print a share QR plus a
+  stderr `share URL:` line before the viewport.
 - **F12 connection menu.** Host status/session/token (masked), viewer-config
   copy, anonymous invite URL (memory only), reconnect/disconnect, host-side
   window resize with presets, and a paged debug log rendered inside the banner
@@ -90,6 +95,20 @@ npx @limccn/tokimeki --help
 ```
 
 ## Quick start
+
+### 0. Zero-config hosted path
+
+With no relay or token configured, an interactive host can use the hosted
+TokiAPI relay anonymously:
+
+```bash
+tokimeki claude
+# accept the default-yes anonymous 24h session; the CLI prints the invite URL
+```
+
+The anonymous session is rate-limited and has no revocation API. For a durable
+credential, run `tokimeki login` once. Daemon mode never creates an anonymous
+session.
 
 ### 1. Deploy the relay
 
@@ -157,6 +176,30 @@ tokimeki attach "https://tokiapi.app/#t-<code>"
 `tokimeki doctor` checks the local PTY and relay configuration. Interactive
 first-time host/attach also runs doctor and then the corresponding wizard.
 
+### v1.8.1: zero-config host, `login`, `host`, passcode, and QR
+
+The `0.1.11` CLI adds:
+
+- **Anonymous-first host.** With no host credential, an interactive
+  `tokimeki claude` / `tokimeki host` offers a default-yes anonymous TokiAPI
+  session (24 h, rate-limited), calls `anon-host`, and prints the invite URL
+  once. Daemon mode never offers anonymous hosting.
+- **`tokimeki login`.** Saves a Host JWT or namespace token to
+  `~/.tokimeki/config.json` from `TOKIMEKI_TOKEN` or a hidden prompt; it rejects
+  `TOKIMEKI_MASTER_TOKEN` and never prints the token.
+- **`tokimeki host`.** Dispatches by first argument: no args = claude;
+  claude/pi/ACP host directly; unknown/`--` use `run` semantics. Global flags
+  precede `host`.
+- **`--passcode <value>`** for host and attach (or `TOKIMEKI_PASSCODE`). The
+  flag is visible in argv; prefer the environment variable.
+- **`--qr` / `--show-qr`** (or `TOKIMEKI_QR=1`) prints a share QR on stderr
+  before the viewport, waits for Enter, and prints a plain
+  `[tokimeki] share URL: <url>` line when an invite URL exists (including
+  non-TTY PTY harnesses). No stdout/event/file share channel; no QR pixels in
+  daemon/non-TTY mode.
+- **Agent/harness help.** `tokimeki --help` now documents the stdout/stderr
+  contract, daemon events, exit codes, config precedence, and examples.
+
 ### v1.4: CLI onboarding, ACP catalog, and the no-JWT site
 
 The `0.1.5` CLI adds the user onboarding path:
@@ -187,9 +230,9 @@ The `0.1.5` CLI adds the user onboarding path:
 
 - `skills/tokimeki/SKILL.md` with
   `npx skills add limccn/tokimeki --skill tokimeki` (project scope; `-g` for
-  global). There is no registry short name. The skill is on `main` (0.1.9) and
-  in the `v0.1.9` tag, so default-branch installation works. The `v0.1.10` tag
-  carries the same skill; merging `release/0.1.10` updates `main`.
+  global). There is no registry short name. The skill is on `main` (0.1.10) and
+  in the `v0.1.10` tag, so default-branch installation works. The `v0.1.11`
+  release carries the updated skill; merging `release/0.1.11` updates `main`.
 - `docs/agent-install.md` has a copy-paste install prompt (skill + CLI +
   doctor).
 - `@limccn/tokimeki-dsh` is an independent DeepSeek Harness plugin with
@@ -230,11 +273,14 @@ e2e harnesses (`scripts/e2e/v1.2-cross-repo.mjs`,
 | `tokimeki pi [args...]` | Host pi in a PTY |
 | `tokimeki codex` / `gemini` / `cursor` / `aider` / `opencode` / `goose` / `amp` | Host a catalog ACP command |
 | `tokimeki run -- <cmd...>` | Host any TUI/terminal program |
+| `tokimeki host [cmd]` | Host by first argument; no args = claude |
+| `tokimeki login` | Save a host token to `~/.tokimeki/config.json` |
 | `tokimeki attach [share-url]` | Attach to a hosted session or redeem a TokiAPI invite |
 | `tokimeki attach --listen` | Watch read-only (no input, ACKs, or resizing) |
 | `tokimeki doctor` | Check PTY, config, and relay connectivity |
 | `tokimeki acp list [--detect]` | List ACP commands and read-only PATH detection |
-| `tokimeki history [list\|remove\|clear]` | Inspect/clear saved connections |
+| `tokimeki history [list\|remove\|clear\|purge --yes]` | Inspect, clear, or purge saved connections |
+| `tokimeki config purge --yes` | Remove saved credentials; keep relay, namespace, and session |
 
 Full command/env reference: [docs/cli.md](docs/cli.md).
 
@@ -330,6 +376,7 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 - [No-JWT onboarding site](docs/onboarding-site.md)
 - [Cloudflare relay deploy + TURN](docs/deploy-cloudflare.md)
 - [Wire protocol](docs/protocol.md)
+- [Transport threat model (P0/P1 research)](docs/censorship-resistance.md)
 - [Web viewer / TokiAPI proxy contract](docs/web-viewer.md)
 - [Production deployment notes](docs/deployment.md)
 - [Technical guide for AI assistants](CLAUDE.md)
@@ -338,19 +385,20 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 
 ## Status
 
-`0.1.10` — current release. It includes the v1.2 hosted-auth work
+`0.1.11` — current release. It includes the v1.2 hosted-auth work
 (Host/Session JWT, passcode, share-link and web-viewer integration), the
 v1.4 CLI onboarding path/ACP catalog/F12 menu/no-JWT site, the v1.5 agent
 skill plus the independent `@limccn/tokimeki-dsh` plugin, the 0.1.7 security
 hardening, the v1.7 hardening (opt-in slow-P2P fallback/send pacing, relay
 per-IP edge limits, opaque-token/passcode lockouts, bounded CLI 429 retries),
-the v1.8 fixed-grid live resize (`display-size` + `display.resize`), and the
-post-0.1.9 F12 update (relay-side 4000 eviction for undeclared fixed-grid
-clients, F12 presets, the banner debug log page, and no corner/F11 full-screen
-log view). Install from
+the v1.8 fixed-grid live resize (`display-size` + `display.resize`), the
+post-0.1.9 F12 update, and the v1.8.1 zero-config surface (anonymous-first
+host, `tokimeki login`, `tokimeki host`, `--passcode`, opt-in
+`--qr`/`--show-qr` with the stderr share URL line, and agent/harness help).
+Install from
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) (also mirrored to
 GitHub Packages; see [docs/release.md](docs/release.md)) or read the
-[v0.1.10 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.10).
+[v0.1.11 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.11).
 P2P direct is best-effort; TURN or the Worker relay is the reliable fallback.
 See [CHANGELOG.md](CHANGELOG.md) and [`CLAUDE.md`](CLAUDE.md) for known
 limitations and the v1.1 feature history.

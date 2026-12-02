@@ -189,7 +189,11 @@ describe("MenuController", () => {
     model.handle(Buffer.from("c"));
     expect(model.lines().join("\n")).toContain("160 x 48");
     model.handle(Buffer.from("m"));
-    expect(model.lines().join("\n")).toContain("40 x 80");
+    expect(model.lines().join("\n")).toContain("60 x 48");
+    expect(model.lines().join("\n")).toContain("phone portrait");
+    model.handle(Buffer.from("l"));
+    expect(model.lines().join("\n")).toContain("120 x 18");
+    expect(model.lines().join("\n")).toContain("phone landscape");
   });
 
   it("shows the in-page resize result and clears it when editing resumes", () => {

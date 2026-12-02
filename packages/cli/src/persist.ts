@@ -26,6 +26,14 @@ import { basename, dirname, join } from "node:path";
 
 import { ConfigError } from "./config.js";
 import { CONFIG_FILE_MAX_BYTES, checkSecretFilePermissions } from "./config-file.js";
+import {
+  applyLifecycle,
+  buildLifecycle,
+  type CredentialKind,
+  isExpired,
+  PURGEABLE_CONFIG_KEYS,
+  readStoredLifecycle,
+} from "./credential-lifecycle.js";
 
 export const USER_CONFIG_PATH = [".tokimeki", "config.json"] as const;
 export const HISTORY_FILE_NAME = "history.json";
@@ -49,6 +57,13 @@ export interface ConfigWriteInput {
   readonly token?: string;
   readonly session?: string;
   readonly sessionToken?: string;
+  /** Epoch seconds or milliseconds. Omitted when the provider did not say. */
+  readonly expiresAt?: number | null;
+  readonly credentialKind?: CredentialKind;
+  /** Epoch seconds or milliseconds. Defaults to now when other lifecycle fields are set. */
+  readonly savedAt?: number;
+  /** Remove stale master/retired host credentials before applying this save. */
+  readonly clearHostCredentials?: boolean;
 }
 
 export interface HistoryEntry {
@@ -58,6 +73,9 @@ export interface HistoryEntry {
   readonly sessionToken?: string;
   readonly lastUsedAt: number;
   readonly label?: string;
+  readonly expiresAt?: string;
+  readonly credentialKind?: CredentialKind;
+  readonly savedAt?: string;
 }
 
 export interface PersistOptions {
@@ -338,6 +356,15 @@ export function writeUserConfig(
     const existing = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform) ?? {};
     const merged: Record<string, unknown> = { ...existing };
     const warnings: string[] = [];
+    if (input.clearHostCredentials === true) {
+      for (const key of [
+        "TOKIMEKI_MASTER_TOKEN",
+        "TOKIMEKI_NAMESPACE_TOKEN",
+        "TOKIMEKI_NAMESPACE_TOKENS",
+      ]) {
+        delete merged[key];
+      }
+    }
     const relayChanged =
       input.relayUrl !== undefined && existing.TOKIMEKI_RELAY_URL !== input.relayUrl;
     if (relayChanged) {
@@ -380,6 +407,19 @@ export function writeUserConfig(
         merged[key] = value;
       }
     }
+    const credentialWrite =
+      input.token !== undefined || input.sessionToken !== undefined || relayChanged;
+    if (credentialWrite) {
+      applyLifecycle(
+        merged,
+        buildLifecycle({
+          expiresAt: input.expiresAt,
+          credentialKind: input.credentialKind,
+          savedAt: input.savedAt,
+          now: (options.now ?? Date.now)(),
+        }),
+      );
+    }
     warnings.push(...atomicWriteJson(path, merged, platform));
     return { path, warnings };
   });
@@ -409,6 +449,7 @@ function normalizeHistoryEntry(value: unknown, path: string): HistoryEntry | nul
       ? record.sessionToken
       : undefined;
   const label = typeof record.label === "string" ? record.label : undefined;
+  const lifecycle = readStoredLifecycle(record);
   void path;
   return {
     relayUrl,
@@ -417,6 +458,7 @@ function normalizeHistoryEntry(value: unknown, path: string): HistoryEntry | nul
     ...(namespace === undefined ? {} : { namespace }),
     ...(sessionToken === undefined ? {} : { sessionToken }),
     ...(label === undefined ? {} : { label }),
+    ...lifecycle,
   };
 }
 
@@ -510,7 +552,13 @@ function writeHistory(entries: readonly HistoryEntry[], options: PersistOptions)
  * LRU-capped at 20. `sessionToken` is optional and never a hosted Session JWT.
  */
 export function addHistoryEntry(
-  entry: Omit<HistoryEntry, "lastUsedAt"> & { readonly lastUsedAt?: number },
+  entry: Omit<HistoryEntry, "lastUsedAt" | "expiresAt" | "savedAt"> & {
+    readonly lastUsedAt?: number;
+    /** Epoch seconds or milliseconds. */
+    readonly expiresAt?: number | null;
+    /** Epoch seconds or milliseconds. */
+    readonly savedAt?: number;
+  },
   options: PersistOptions = {},
 ): WriteResult {
   if (
@@ -530,6 +578,12 @@ export function addHistoryEntry(
     const filtered = existing.filter(
       (item) => !(item.relayUrl === entry.relayUrl && item.session === entry.session),
     );
+    const lifecycle = buildLifecycle({
+      expiresAt: entry.expiresAt,
+      credentialKind: entry.credentialKind,
+      savedAt: entry.savedAt,
+      now: lastUsedAt,
+    });
     const next: HistoryEntry = {
       relayUrl: entry.relayUrl,
       session: entry.session,
@@ -537,6 +591,7 @@ export function addHistoryEntry(
       ...(entry.namespace === undefined ? {} : { namespace: entry.namespace }),
       ...(entry.sessionToken === undefined ? {} : { sessionToken: entry.sessionToken }),
       ...(entry.label === undefined ? {} : { label: entry.label }),
+      ...(lifecycle ?? {}),
     };
     return writeHistoryEntriesLocked([next, ...filtered], options);
   });
@@ -563,4 +618,68 @@ export function removeHistoryEntry(
 
 export function clearHistory(options: PersistOptions = {}): WriteResult {
   return writeHistory([], options);
+}
+
+/**
+ * Remove saved credentials and their lifecycle metadata. Relay URL, namespace,
+ * and session id stay. Does not create a file that was not already there.
+ */
+export function purgeUserConfig(options: PersistOptions = {}): WriteResult {
+  const platform = options.platform ?? process.platform;
+  const path = configPath(options);
+  const existing = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform);
+  if (existing === null) return { path, warnings: [] };
+  return withFileLock(path, () => {
+    const current = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform) ?? {};
+    const merged: Record<string, unknown> = { ...current };
+    for (const key of PURGEABLE_CONFIG_KEYS) delete merged[key];
+    applyLifecycle(merged, undefined);
+    const warnings = atomicWriteJson(path, merged, platform);
+    return { path, warnings };
+  });
+}
+
+export interface HistoryPurgeResult extends WriteResult {
+  readonly removedEntries: number;
+  readonly strippedTokens: number;
+}
+
+/**
+ * Drop expired history entries and remove opaque session tokens from the rest.
+ * Session names and relay URLs stay. Requires the caller to have confirmed.
+ */
+export function purgeHistory(options: PersistOptions = {}): HistoryPurgeResult {
+  const path = historyPath(options);
+  try {
+    lstatSync(path);
+  } catch (error) {
+    if (describeErrorCode(error) === "ENOENT") {
+      return { path, warnings: [], removedEntries: 0, strippedTokens: 0 };
+    }
+    throw new ConfigError(`unable to read ${path}: ${describeErrorCode(error)}`);
+  }
+  const now = (options.now ?? Date.now)();
+  return withFileLock(path, () => {
+    const existing = readHistory(options).entries;
+    let removedEntries = 0;
+    let strippedTokens = 0;
+    const kept: HistoryEntry[] = [];
+    for (const entry of existing) {
+      if (isExpired(entry.expiresAt, now)) {
+        removedEntries += 1;
+        continue;
+      }
+      if (entry.sessionToken !== undefined) strippedTokens += 1;
+      const {
+        sessionToken: _sessionToken,
+        expiresAt: _expiresAt,
+        credentialKind: _credentialKind,
+        savedAt: _savedAt,
+        ...rest
+      } = entry;
+      kept.push(rest);
+    }
+    const written = writeHistoryEntriesLocked(kept, options);
+    return { ...written, removedEntries, strippedTokens };
+  });
 }

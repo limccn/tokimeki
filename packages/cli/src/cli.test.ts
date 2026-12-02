@@ -103,8 +103,47 @@ describe("tokimeki CLI wiring", () => {
     const code = await main(["node", "tokimeki", "--help"], deps);
     expect(code).toBe(0);
     expect(stdout()).toContain("Usage: tokimeki");
-    expect(stdout()).toContain("attach");
-    expect(stdout()).toContain("doctor");
+    for (const command of ["host", "attach", "login", "doctor", "acp", "history"]) {
+      expect(stdout()).toContain(command);
+    }
+    for (const text of [
+      "--qr",
+      "--show-qr",
+      "--passcode <value>",
+      "tokimeki-event: ",
+      "Exit codes: 0 success, 1 runtime/connection, 2 configuration/usage",
+      "TOKIMEKI_RELAY_URL",
+      "Precedence: explicit env",
+      "tokimeki login",
+    ]) {
+      expect(stdout()).toContain(text);
+    }
+  });
+
+  it("prints help with a broken config file and no network", async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "tokimeki-help-"));
+    tempDirs.push(homeDir);
+    mkdirSync(join(homeDir, ".tokimeki"), { recursive: true });
+    writeFileSync(join(homeDir, ".tokimeki", "config.json"), "{broken", "utf8");
+    const fetchImpl = vi.fn(async () => {
+      throw new Error("network must not be used by help");
+    }) as unknown as typeof fetch;
+    const { deps, stdout } = harness({}, { homeDir, fetchImpl });
+    expect(await main(["node", "tokimeki", "--help"], deps)).toBe(0);
+    expect(stdout()).toContain("Usage: tokimeki");
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("prints attach and login help without relay config", async () => {
+    const attach = harness({});
+    expect(await main(["node", "tokimeki", "attach", "--help"], attach.deps)).toBe(0);
+    expect(attach.stdout()).toContain("TokiAPI invite");
+    expect(attach.stdout()).toContain("TOKIMEKI_PASSCODE");
+
+    const login = harness({});
+    expect(await main(["node", "tokimeki", "login", "--help"], login.deps)).toBe(0);
+    expect(login.stdout()).toContain("TOKIMEKI_TOKEN");
+    expect(login.stdout()).toContain("TOKIMEKI_MASTER_TOKEN is rejected");
   });
 
   it("runs claude --help locally without relay configuration", async () => {

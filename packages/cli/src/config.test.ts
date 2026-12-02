@@ -147,8 +147,25 @@ describe("loadHostConfig", () => {
       "amp",
     ]);
     expect(config.logViewRows).toBe(DEFAULT_LOG_VIEW_ROWS);
+    expect(config.qr).toBe(false);
     expect(config.inviteKey).toBe("f12");
     expect(config.claudeBg).toBe(false);
+  });
+
+  it("parses the opt-in share QR switch", () => {
+    const config = loadHostConfig({
+      env: { ...baseHostEnv(), TOKIMEKI_QR: "1" },
+      cwd: "/work/project",
+      hostname: "testhost",
+    });
+    expect(config.qr).toBe(true);
+    expect(() =>
+      loadHostConfig({
+        env: { ...baseHostEnv(), TOKIMEKI_QR: "maybe" },
+        cwd: "/work/project",
+        hostname: "testhost",
+      }),
+    ).toThrow(/TOKIMEKI_QR/);
   });
 
   it("generates a session token when none is provided and records it as a secret", () => {

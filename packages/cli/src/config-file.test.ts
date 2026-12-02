@@ -157,6 +157,71 @@ describe("readConfigFile", () => {
     }
   });
 
+  it("ignores an expired saved token and keeps the relay identity", () => {
+    const home = makeHome();
+    writeConfig(home, {
+      TOKIMEKI_RELAY_URL: "wss://relay.example",
+      TOKIMEKI_SESSION: "abcde.laptop",
+      TOKIMEKI_TOKEN: "host-token-1234",
+      TOKIMEKI_SESSION_TOKEN: "session-token-1234",
+      credentialKind: "host-jwt",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const result = readConfigFile({ homeDir: home });
+    expect(result.env.TOKIMEKI_RELAY_URL).toBe("wss://relay.example");
+    expect(result.env.TOKIMEKI_SESSION).toBe("abcde.laptop");
+    expect(result.env.TOKIMEKI_TOKEN).toBeUndefined();
+    expect(result.env.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+    expect(result.info.warnings.join(" ")).toContain("expired");
+    expect(result.info.warnings.join(" ")).not.toContain("host-token");
+  });
+
+  it("drops the deprecated master fallback when an expired host credential is present", () => {
+    const home = makeHome();
+    writeConfig(home, {
+      TOKIMEKI_RELAY_URL: "wss://relay.example",
+      TOKIMEKI_NAMESPACE: "abcde",
+      TOKIMEKI_TOKEN: "host-token-1234",
+      TOKIMEKI_MASTER_TOKEN: "master-token-1234",
+      TOKIMEKI_SESSION_TOKEN: "session-token-1234",
+      credentialKind: "host-jwt",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const result = readConfigFile({ homeDir: home });
+    expect(result.env.TOKIMEKI_TOKEN).toBeUndefined();
+    expect(result.env.TOKIMEKI_MASTER_TOKEN).toBeUndefined();
+    expect(result.env.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+    expect(result.info.warnings.join(" ")).toContain("expired");
+    expect(result.info.warnings.join(" ")).not.toContain("master-token-1234");
+  });
+
+  it("fails closed for an expired credential with no kind", () => {
+    const home = makeHome();
+    writeConfig(home, {
+      TOKIMEKI_RELAY_URL: "wss://relay.example",
+      TOKIMEKI_MASTER_TOKEN: "master-token-1234",
+      TOKIMEKI_SESSION_TOKEN: "session-token-1234",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const result = readConfigFile({ homeDir: home });
+    expect(result.env.TOKIMEKI_MASTER_TOKEN).toBeUndefined();
+    expect(result.env.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+  });
+
+  it("keeps host credentials when only an opaque session expired", () => {
+    const home = makeHome();
+    writeConfig(home, {
+      TOKIMEKI_RELAY_URL: "wss://relay.example",
+      TOKIMEKI_MASTER_TOKEN: "master-token-1234",
+      TOKIMEKI_SESSION_TOKEN: "session-token-1234",
+      credentialKind: "opaque-session",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const result = readConfigFile({ homeDir: home });
+    expect(result.env.TOKIMEKI_MASTER_TOKEN).toBe("master-token-1234");
+    expect(result.env.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+  });
+
   it("classifies permission modes portably", () => {
     expect(checkSecretFilePermissions(0o600, "linux")).toBe("ok");
     expect(checkSecretFilePermissions(0o644, "linux")).toBe("insecure");
@@ -205,6 +270,21 @@ describe("resolveConfigEnv", () => {
     ).toBe(true);
     // Non-credential keys keep normal per-key precedence.
     expect(resolved.env.TOKIMEKI_NAMESPACE).toBe("file-namespace");
+  });
+
+  it("does not let an expired config-file host credential fall back to master", () => {
+    const home = makeHome();
+    writeConfig(home, {
+      TOKIMEKI_RELAY_URL: "wss://relay.example",
+      TOKIMEKI_TOKEN: "host-token-1234",
+      TOKIMEKI_MASTER_TOKEN: "master-token-1234",
+      credentialKind: "namespace-token",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const resolved = resolveConfigEnv({}, { homeDir: home, enabled: true });
+    expect(resolved.env.TOKIMEKI_TOKEN).toBeUndefined();
+    expect(resolved.env.TOKIMEKI_MASTER_TOKEN).toBeUndefined();
+    expect(resolved.warnings.join(" ")).toContain("expired");
   });
 
   it("prefers TOKIMEKI_TOKEN over TOKIMEKI_MASTER_TOKEN in the winning layer", () => {

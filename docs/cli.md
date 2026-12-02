@@ -24,11 +24,14 @@ uses `node-pty` and `node-datachannel` native modules.
 | `tokimeki pi [args...]` | Host the `pi` CLI in a PTY |
 | `tokimeki codex\|gemini\|cursor\|aider\|opencode\|goose\|amp [args...]` | Host a catalog ACP command (v1.4; allow-listed by default) |
 | `tokimeki run -- <cmd...>` | Host any command in a PTY (`--` protects flags) |
+| `tokimeki host [command] [args...]` | Host by first argument; no args = claude, unknown/`--` = run |
+| `tokimeki login` | Authenticate a host token and save it to `~/.tokimeki/config.json` |
 | `tokimeki attach [share-url]` | Attach to a hosted session (shared control) |
 | `tokimeki attach --listen` | Attach as a read-only snapshot-only listener (v1.1) |
 | `tokimeki doctor` | Check config, PTY support, and relay reachability |
 | `tokimeki acp list [--detect]` | List the ACP catalog; `--detect` scans PATH read-only |
-| `tokimeki history [list\|remove <session>\|clear]` | Inspect/clear saved connection history |
+| `tokimeki history [list\|remove <session>\|clear\|purge --yes]` | Inspect, clear, or drop expired history entries and saved session tokens |
+| `tokimeki config purge --yes` | Remove saved credentials from config.json; keep relay, namespace, and session |
 
 Global flags must appear before the command:
 
@@ -36,12 +39,60 @@ Global flags must appear before the command:
 tokimeki --interactive claude     # force interactive onboarding (TTY required)
 tokimeki --daemon attach          # force daemon/harness mode (no prompts)
 tokimeki --config tokimeki-config.json claude
+tokimeki --qr host claude         # share QR + stderr share URL line
+tokimeki --show-qr claude         # alias
+tokimeki --passcode <value> attach
 ```
+
+`--qr`/`--show-qr` are host-only. `--passcode` is host+attach. Both must
+precede the command. The passcode flag is visible in shell history, `ps`, and
+CI logs; prefer `TOKIMEKI_PASSCODE` and never print the value.
 
 `claude`/`pi` arguments are passed through. `tokimeki claude --help` runs the
 local `claude --help` without requiring relay configuration. Flags after a
-hosted `claude`/`pi` command belong to that TUI; `tokimeki --config f claude`
-reads the file, while `tokimeki claude --config f` passes it through.
+hosted `claude`/`pi`/`host <cmd>` command belong to that TUI;
+`tokimeki --config f claude` reads the file, while
+`tokimeki claude --config f` passes it through.
+
+## Zero-config host, login, and host dispatch (0.1.11)
+
+- Interactive `tokimeki claude` / `tokimeki host` with no host credential and
+  the default hosted relay offers an anonymous TokiAPI session (default Yes),
+  calls `anon-host`, and prints the invite URL once. Decline prints
+  `tokimeki login`/env/self-host guidance instead. A custom relay without a
+  credential stops with self-host guidance.
+- Daemon mode never offers anonymous hosting and never prompts; incomplete
+  config exits 2 with a hint to set `TOKIMEKI_TOKEN`/`TOKIMEKI_MASTER_TOKEN` or
+  run `tokimeki login` interactively.
+- `tokimeki login` accepts `TOKIMEKI_TOKEN` (Host JWT or namespace token) from
+  the explicit process environment or a hidden prompt, validates it with
+  `/auth/whoami`, and writes relay/token/namespace + `credentialKind` through
+  the safe config writer. It rejects `TOKIMEKI_MASTER_TOKEN` and never writes a
+  session token or parses JWT expiry. A token already saved in config.json is
+  not reused silently; run login to re-authenticate.
+- `tokimeki host` dispatch: no args = claude; `claude`/`pi`/built-in ACP/
+  `TOKIMEKI_WINDOW_TUI` entries host directly; `run -- <cmd>` and unknown/`--`
+  use run semantics. Leading flags after `host` are a usage error; put global
+  flags first (`tokimeki --qr host claude`).
+- `tokimeki --help` is the agent/harness contract: stdout vs stderr, daemon
+  events (`tokimeki-event: ` JSON v1), exit codes 0/1/2, config precedence, and
+  examples. `tokimeki host --help`, `attach --help`, and `login --help` cover
+  the per-command forms.
+
+### Share QR and passcode
+
+- `--qr`/`--show-qr` (or `TOKIMEKI_QR=1`) is opt-in. It prints a compact
+  Unicode QR of the invite URL (or viewer config JSON) to **stderr**, then
+  waits for Enter before the alternate-screen viewport. QR pixels require an
+  interactive TTY; daemon/non-TTY prints no QR pixels.
+- When an invite URL exists, `[tokimeki] share URL: <url>` is printed to
+  stderr before the QR and also when the QR is skipped, so an interactive PTY
+  harness can capture it. stdout, daemon events, and share files are unchanged.
+- The QR/share URL is a capability secret; do not paste it into chat/logs. The
+  passcode is never embedded; share it separately.
+- Host and attach accept `--passcode <value>`/`TOKIMEKI_PASSCODE`; attach's
+  explicit value suppresses the invite passcode prompt. Wrong passcodes and
+  opaque tokens can lock out; do not retry in a loop.
 
 ## Modes and onboarding (v1.4, CLI >= 0.1.5)
 
@@ -135,10 +186,16 @@ JWT-shaped session token is rejected. An existing file with insecure
 permissions or invalid JSON is refused (never auto-chmodded). A separate
 `~/.tokimeki/history.json` (0600, ≤20 entries) stores relay/session and, when
 the user saves it, an opaque OSS session token; host tokens, passcodes, invite
-URLs, and hosted Session JWTs are never written. `tokimeki history` lists
-non-secret metadata, `history remove <session>` deletes one entry, and
-`history clear` empties the file. Delete either file to fall back to env/
-defaults.
+URLs, and hosted Session JWTs are never written. Optional `expiresAt`,
+`credentialKind`, and `savedAt` may sit beside those keys. Old files without
+them still load. When `expiresAt` is in the past, startup ignores the saved
+host/session token and prints a warning instead of reconnecting with it.
+`tokimeki history` lists non-secret metadata, `history remove <session>`
+deletes one entry, and `history clear` empties the file. `history purge --yes`
+drops expired entries and strips saved session tokens from the rest.
+`config purge --yes` removes saved credentials and lifecycle fields, and keeps
+the relay URL, namespace, and session id. Neither command runs without
+`--yes`. Delete either file to fall back to env/defaults.
 
 On startup the host prints a banner:
 
@@ -247,9 +304,9 @@ The F12 menu's “Resize hosted window” editor works for fixed TUI windows. Th
 editor starts from the current grid and supports:
 
 - left/right ±1 column, up/down ±1 row, PgUp/PgDn ±10 rows;
-- presets `a` = 80x24, `b` = 120x40, `c` = 160x48, and `m` = 40x80 (phone
-  portrait). A preset only writes the numbers; the arrow keys still adjust them
-  afterwards;
+- presets `a` = 80x24, `b` = 120x40, `c` = 160x48, `m` = 60x48 (phone
+  portrait), and `l` = 120x18 (phone landscape). A preset only writes the
+  numbers; the arrow keys still adjust them afterwards;
 - Enter applies. On a fixed host the size page stays open and reports the
   outcome, for example `applied 120x40 · 2 live · 1 reconnecting`,
   `applied 120x40 · already current`, or `pending 120x40 · ...` while a
@@ -322,7 +379,8 @@ Useful host variables:
 | `TOKIMEKI_MASTER_TOKEN` | — | Single-owner fallback credential (one person owning a relay); rejected once the relay has valid namespace tokens |
 | `TOKIMEKI_SESSION` | `<namespace>.<hostname>-<cwd>` or sanitized hostname+cwd | Session name (ASCII/`._-`, <=64 chars); token mode auto-prefixes `<namespace>.` |
 | `TOKIMEKI_SESSION_TOKEN` | generated | Per-session viewer token; generated value is printed once. Viewers may also receive a TokiAPI Session JWT (opaque to the CLI) |
-| `TOKIMEKI_PASSCODE` | — | Optional per-session passcode (6..128 visible ASCII chars; letters/digits/`. _ ~ @ # * + = : -`). Host sends only a PBKDF2 verifier; viewers send `X-Tokimeki-Passcode`. Not the TokiAPI session token (6–8 digits) |
+| `TOKIMEKI_PASSCODE` | — | Optional per-session passcode for host and attach (6..128 visible ASCII chars; letters/digits/`. _ ~ @ # * + = : -`). Host sends only a PBKDF2 verifier; viewers send `X-Tokimeki-Passcode`. Prefer this over `--passcode`. Not the TokiAPI session token (6–8 digits) |
+| `TOKIMEKI_QR` | off | Opt-in startup share QR (host only); `--qr`/`--show-qr` map to `1`. Prints to stderr and waits for Enter; no stdout/event/file channel |
 | `TOKIMEKI_P2P` | `auto` | `off` forces the Worker relay |
 | `TOKIMEKI_ICE_TRANSPORT_POLICY` | `all` | `relay` restricts ICE to TURN (test/forced TURN) |
 | `TOKIMEKI_RESIZE_POLICY` | `latest` | `latest`, `min`, or `pinned`; ignored when the fixed TUI window is active |
@@ -391,9 +449,10 @@ as a listener automatically; a viewer invite combined with `--listen` exits 2.
 TokiAPI **Session JWT** issued by an invite (`POST /api/tokimeki/attach/cli`).
 The CLI treats both as opaque values; the relay verifies the JWT and skips the
 opaque hash comparison. If the host set `TOKIMEKI_PASSCODE`, viewers must also
-set it (sent as `X-Tokimeki-Passcode`); wrong passcodes lock the failing IP for
-60 seconds after five failures, with a per-session 50-failures/60-seconds
-backstop for distributed sources.
+set it (sent as `X-Tokimeki-Passcode`) or pass `--passcode <value>` before
+`attach`; the explicit value also suppresses the invite passcode prompt. Wrong
+passcodes lock the failing IP for 60 seconds after five failures, with a
+per-session 50-failures/60-seconds backstop for distributed sources.
 
 - **Config envelope:** the host's `viewer config` JSON can be passed as
   `TOKIMEKI_CONFIG` instead of setting `TOKIMEKI_RELAY_URL`,
@@ -635,4 +694,6 @@ All environment variables: [`.env.example`](../.env.example).
   credential — rotate the value in TokiAPI (or in `TOKIMEKI_NAMESPACE_TOKENS`)
   and restart hosts after a leak.
 - The relay can see terminal bytes while carrying them. P2P/TURN change the
-  transport path; this is not end-to-end encryption.
+  transport path; this is not end-to-end encryption. The threat model and
+  the TCP/TLS 443 research notes are in
+  [censorship-resistance.md](censorship-resistance.md).

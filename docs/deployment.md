@@ -499,7 +499,8 @@ HTTP 200。`/auth/whoami` 对缺失/错误的凭证返回 401，JWT 模式下 JW
 `no-store`，且不包含 token、TURN 凭据、secret、ICE URL 或 JWKS 内容。生产已于
 2026-11-19 部署本源码，`/healthz` 返回最小字段。
 
-**当前部署状态（2026-11-19）**：
+**历史部署状态（2026-11-19；此后生产已继续发布，当前版本以
+`npx wrangler deployments list` 为准）**：
 
 - Worker `tokimeki-relay` 已部署，URL `https://relay.tokiapi.app`。当前 100% 流量版本
   `5cda681f-7a42-40a8-9ea9-cf708808ba0a`（2026-11-19 发布，含 `X-Tokimeki-Token`

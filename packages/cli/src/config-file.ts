@@ -18,6 +18,7 @@ import { join } from "node:path";
 
 import { ConfigError } from "./config.js";
 import { ConfigEnvelopeError, parseConfigEnvelope } from "./config-envelope.js";
+import { expiredCredentialKeys, readStoredLifecycle } from "./credential-lifecycle.js";
 
 export const CONFIG_FILE_MAX_BYTES = 64 * 1024;
 
@@ -156,6 +157,15 @@ export function readConfigFile(
         "config file permissions are not enforced on Windows; keep ~/.tokimeki/config.json private",
       );
     }
+  }
+
+  const lifecycle = readStoredLifecycle(parsed as Record<string, unknown>);
+  const expiredKeys = expiredCredentialKeys(lifecycle).filter((key) => env[key] !== undefined);
+  for (const key of expiredKeys) delete env[key];
+  if (expiredKeys.length > 0) {
+    warnings.push(
+      `${path} credential expired at ${lifecycle.expiresAt}; not using the saved token. Request or import a new one.`,
+    );
   }
 
   return { env, info: { path, exists: true, warnings } };

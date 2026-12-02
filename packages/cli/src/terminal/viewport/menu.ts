@@ -84,6 +84,7 @@ const LOWER_A = 0x61;
 const LOWER_B = 0x62;
 const LOWER_C = 0x63;
 const LOWER_D = 0x64;
+const LOWER_L = 0x6c;
 const LOWER_M = 0x6d;
 const LOWER_S = 0x73;
 const UPPER_C = 0x43;
@@ -420,7 +421,8 @@ export class MenuController {
       "a  80x24",
       "b  120x40",
       "c  160x48",
-      "m  40x80   phone portrait",
+      "m  60x48   phone portrait",
+      "l  120x18  phone landscape",
       "",
       "left/right cols ±1    up/down rows ±1",
       "PgUp/PgDn rows ±10",
@@ -566,8 +568,15 @@ export class MenuController {
         }
         if (byte === LOWER_M) {
           this.#clearHint();
-          editor.cols = 40;
-          editor.rows = 80;
+          editor.cols = 60;
+          editor.rows = 48;
+          changed = true;
+          continue;
+        }
+        if (byte === LOWER_L) {
+          this.#clearHint();
+          editor.cols = 120;
+          editor.rows = 18;
           changed = true;
           continue;
         }

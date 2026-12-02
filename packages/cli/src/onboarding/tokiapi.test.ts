@@ -187,6 +187,38 @@ describe("TokiAPI anonymous host request", () => {
     });
   });
 
+  it("sends only the passcodeRequired boolean when requested", async () => {
+    let body: unknown;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body));
+      return jsonResponse(200, {
+        success: true,
+        token: "anon-host-jwt",
+        namespace: "k3m7",
+        session: "k3m7.calm-otter",
+        inviteUrl: "https://tokiapi.app/#t-5rph2dgcuz7pa6qh",
+      });
+    }) as unknown as typeof fetch;
+    await requestAnonymousHost("https://tokiapi.app", { fetchImpl }, { passcodeRequired: true });
+    expect(body).toEqual({ passcodeRequired: true });
+  });
+
+  it("keeps the empty POST body when no passcode is required", async () => {
+    let body: unknown;
+    const fetchImpl = (async (_url: string, init?: RequestInit) => {
+      body = JSON.parse(String(init?.body));
+      return jsonResponse(200, {
+        success: true,
+        token: "anon-host-jwt",
+        namespace: "k3m7",
+        session: "k3m7.calm-otter",
+        inviteUrl: "https://tokiapi.app/#t-5rph2dgcuz7pa6qh",
+      });
+    }) as unknown as typeof fetch;
+    await requestAnonymousHost("https://tokiapi.app", { fetchImpl }, { passcodeRequired: false });
+    expect(body).toEqual({});
+  });
+
   it("accepts the ISO-8601 expiresAt that TokiAPI returns", async () => {
     const expiresAt = "2026-11-27T06:53:00.000Z";
     const fetchImpl = mockFetch(jsonResponse(200, { ...grant, expiresAt }));
