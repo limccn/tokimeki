@@ -27,6 +27,7 @@ import {
   loadHostConfig,
 } from "./config.js";
 import { resolveConfigEnv } from "./config-file.js";
+import { isExpired } from "./credential-lifecycle.js";
 import { runDoctorGate } from "./doctor-gate.js";
 import { type CliEventErrorCode, type CliEventWriter, createCliEventWriter } from "./events.js";
 import { type HostCommandKind, runHostSession } from "./host/host-session.js";
@@ -54,7 +55,13 @@ import {
   TokiApiError as TokiApiErrorClass,
   validateProviderRelayUrl,
 } from "./onboarding/tokiapi.js";
-import { clearHistory, readHistory, removeHistoryEntry } from "./persist.js";
+import {
+  clearHistory,
+  purgeHistory,
+  purgeUserConfig,
+  readHistory,
+  removeHistoryEntry,
+} from "./persist.js";
 import { commandBasename, parseTuiCommandList } from "./window-policy.js";
 
 export interface AttachRunHooks {
@@ -327,7 +334,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       ? undefined
       : { path: globalFlags.configPath, source: "flag" as const };
   const configFile = flagConfigFile ?? existingConfigFile;
-  const nonHostCommands = new Set(["attach", "doctor", "acp", "history"]);
+  const nonHostCommands = new Set(["attach", "doctor", "acp", "history", "config"]);
   if (configFile !== undefined && commandName !== undefined && nonHostCommands.has(commandName)) {
     return fail(
       new ConfigError(
@@ -777,11 +784,27 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
   const historyAction = async (
     action: string | undefined,
     session: string | undefined,
+    confirmed = false,
   ): Promise<number> => {
     try {
       if (action === "clear") {
         const result = clearHistory({ homeDir: deps.homeDir, platform });
         stdout.write(`cleared ${result.path}\n`);
+        return 0;
+      }
+      if (action === "purge") {
+        if (!confirmed) {
+          printError(
+            new ConfigError(
+              "history purge removes expired entries and saved session tokens; rerun with --yes",
+            ),
+          );
+          return 2;
+        }
+        const result = purgeHistory({ homeDir: deps.homeDir, platform });
+        stdout.write(
+          `purged ${result.path} (removed ${result.removedEntries}, stripped ${result.strippedTokens} tokens)\n`,
+        );
         return 0;
       }
       if (action === "remove") {
@@ -794,7 +817,9 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
         return 0;
       }
       if (action !== undefined && action !== "list") {
-        printError(new ConfigError("history supports list, remove <session>, or clear"));
+        printError(
+          new ConfigError("history supports list, remove <session>, clear, or purge --yes"),
+        );
         return 2;
       }
       const history = readHistory({ homeDir: deps.homeDir, platform });
@@ -805,8 +830,14 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       for (const entry of history.entries) {
         const when = new Date(entry.lastUsedAt).toISOString();
         const token = entry.sessionToken === undefined ? "no-token" : "token-saved";
+        const expiry =
+          entry.expiresAt === undefined
+            ? ""
+            : isExpired(entry.expiresAt)
+              ? `  expired=${entry.expiresAt}`
+              : `  expires=${entry.expiresAt}`;
         stdout.write(
-          `${entry.session}  relay=${entry.relayUrl}  ${entry.namespace === undefined ? "" : `namespace=${entry.namespace}  `}lastUsedAt=${when}  ${token}\n`,
+          `${entry.session}  relay=${entry.relayUrl}  ${entry.namespace === undefined ? "" : `namespace=${entry.namespace}  `}lastUsedAt=${when}  ${token}${expiry}\n`,
         );
       }
       return 0;
@@ -827,6 +858,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     "doctor",
     "acp",
     "history",
+    "config",
     "help",
   ]);
   const dynamicCommand = userArgs[0];
@@ -953,10 +985,38 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
   program
     .command("history")
     .description("Inspect or clear saved connection history")
-    .argument("[action]", "list (default), remove, or clear")
+    .argument("[action]", "list (default), remove, clear, or purge")
     .argument("[session]", "session name for `remove`")
-    .action(async (action: string | undefined, session: string | undefined) => {
-      exitCode = await historyAction(action, session);
+    .option("--yes", "confirm history purge")
+    .action(
+      async (
+        action: string | undefined,
+        session: string | undefined,
+        options: { yes?: boolean },
+      ) => {
+        exitCode = await historyAction(action, session, options.yes === true);
+      },
+    );
+
+  program
+    .command("config")
+    .description("Manage the saved ~/.tokimeki/config.json credential file")
+    .command("purge")
+    .description("Remove saved credentials; keep relay, namespace, and session")
+    .option("--yes", "confirm credential removal")
+    .action((options: { yes?: boolean }) => {
+      if (options.yes !== true) {
+        printError(new ConfigError("config purge removes saved credentials; rerun with --yes"));
+        exitCode = 2;
+        return;
+      }
+      try {
+        const result = purgeUserConfig({ homeDir: deps.homeDir, platform });
+        stdout.write(`purged credentials in ${result.path}\n`);
+        exitCode = 0;
+      } catch (error) {
+        exitCode = fail(error, 2, "config_invalid");
+      }
     });
 
   try {

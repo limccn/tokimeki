@@ -330,6 +330,7 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 - [No-JWT onboarding site](docs/onboarding-site.md)
 - [Cloudflare relay deploy + TURN](docs/deploy-cloudflare.md)
 - [Wire protocol](docs/protocol.md)
+- [Transport threat model (P0/P1 research)](docs/censorship-resistance.md)
 - [Web viewer / TokiAPI proxy contract](docs/web-viewer.md)
 - [Production deployment notes](docs/deployment.md)
 - [Technical guide for AI assistants](CLAUDE.md)

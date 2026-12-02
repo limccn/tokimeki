@@ -386,8 +386,10 @@ release 发布仍需单独批准。
 状态：v1.8 的 fixed-resize follow-up 已随 **0.1.9**（tag `v0.1.9`）发布并
 合入 `main`；`main`、`release/0.1.9`、tag `v0.1.9` 均为 `92744588`。
 credential-lifecycle 任务 `.trellis/tasks/11-23-v1-8-credential-lifecycle-hardening`
-（`prd.md` / `design.md` / `implement.md`）仍为 planning，用户 2026-11-26
-决定延后，未启动实现。来源：v1.4 设计安全审计的 deferred lifecycle 项。
+仍为 planning。2026-12-02 只落地了 R4（config/history 可选
+`expiresAt`/`credentialKind`/`savedAt`、过期后不加载已存 token、
+`config purge --yes` / `history purge --yes`）。R1/R2 的修改范围已核对，
+尚未改 TokiAPI 或 relay。来源：v1.4 设计安全审计的 deferred lifecycle 项。
 
 目标：补齐凭证与会话的 **生命周期** 安全边界：撤销、过期、轮换、陈旧
 config/history 清理，以及 relay/TokiAPI TTL/撤销契约。
@@ -461,10 +463,13 @@ config/history 清理，以及 relay/TokiAPI TTL/撤销契约。
 
 ### Transport hardening 与多 namespace 设计（P2 暂缓）
 
-- `11-18-v1-1-censorship-resistance-p0-p2`：P0–P2 调研/设计，planning；P1
-  实现已拆到 `11-18-v2-0-p1-tcp-tls-443-transport`，延后到 v2.0 Go/Rust
-  客户端。P2（relay 承载 E2E AEAD，覆盖 `OUTPUT`/`INPUT`/`SNAPSHOT_TO`）
-  **暂缓（postponed，2026-11-23）**，未获用户重新启动前不实现。
+- `11-18-v1-1-censorship-resistance-p0-p2`：P0/P1 调研已写入
+  `docs/censorship-resistance.md`（2026-12-02，基线 `b4c6b71`）。结论：
+  TUN 不是抗审查；relay 仍能看到自己承载的终端字节；受限网络的研究推荐是
+  现有 `TOKIMEKI_P2P=off`（WSS/TLS 443），一般网络保持 auto。未改代码、
+  协议或默认策略。P1 实现仍在 `11-18-v2-0-p1-tcp-tls-443-transport`，延后
+  到 v2.0 Go/Rust 客户端。P2（relay 承载 E2E AEAD）**暂缓（2026-11-23）**，
+  未获用户重新启动前不设计、不实现。
 - `11-18-multi-namespace-design`（pre-P2 设计）：completed；设计稿
   `docs/multi-namespace-design.md` 已交付（2026-11-22/23）。P2 的
   AAD/KeyProvider 必须使用 `namespaceId/sessionId/epoch/keyId`。设计稿

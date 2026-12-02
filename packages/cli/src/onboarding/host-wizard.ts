@@ -291,6 +291,8 @@ async function saveConfigIfRequested(
     token?: string;
     session?: string;
     sessionToken?: string;
+    expiresAt?: number | null;
+    credentialKind?: "host-jwt";
   },
 ): Promise<{ saved: boolean; warnings: string[] }> {
   const warnings: string[] = [];
@@ -499,6 +501,8 @@ async function runAnonymousHost(
         token: grant.token,
         session: grant.session,
         sessionToken: envSessionToken,
+        credentialKind: "host-jwt",
+        expiresAt: grant.expiresAt,
       });
       warnings.push(...saved.warnings);
       warnings.push(

@@ -17,6 +17,8 @@ import {
   addHistoryEntry,
   clearHistory,
   looksLikeJwt,
+  purgeHistory,
+  purgeUserConfig,
   readHistory,
   readUserConfigRaw,
   removeHistoryEntry,
@@ -221,5 +223,75 @@ describe("connection history", () => {
     } catch (error) {
       expect(error instanceof Error ? error.message : "").not.toContain("eyJ");
     }
+  });
+
+  it("stores optional lifecycle metadata and purges expired entries", () => {
+    const homeDir = tempHome();
+    const now = Date.parse("2026-12-02T00:00:00.000Z");
+    addHistoryEntry(
+      {
+        relayUrl: "wss://r.example",
+        session: "fresh.one",
+        sessionToken: "opaque-token",
+        credentialKind: "opaque-session",
+        expiresAt: Math.floor(now / 1000) + 3600,
+        savedAt: now,
+      },
+      { homeDir, now: () => now },
+    );
+    addHistoryEntry(
+      {
+        relayUrl: "wss://r.example",
+        session: "old.one",
+        sessionToken: "stale-token",
+        credentialKind: "opaque-session",
+        expiresAt: Math.floor(now / 1000) - 60,
+      },
+      { homeDir, now: () => now },
+    );
+    const before = readHistory({ homeDir });
+    expect(before.entries.find((entry) => entry.session === "fresh.one")?.credentialKind).toBe(
+      "opaque-session",
+    );
+    expect(before.entries.find((entry) => entry.session === "old.one")?.expiresAt).toBe(
+      "2026-12-01T23:59:00.000Z",
+    );
+    const purged = purgeHistory({ homeDir, now: () => now });
+    expect(purged.removedEntries).toBe(1);
+    expect(purged.strippedTokens).toBe(1);
+    const after = readHistory({ homeDir });
+    expect(after.entries.map((entry) => entry.session)).toEqual(["fresh.one"]);
+    expect(after.entries[0]?.sessionToken).toBeUndefined();
+  });
+});
+
+describe("config lifecycle", () => {
+  it("writes expiry metadata and purge keeps the relay identity", () => {
+    const homeDir = tempHome();
+    writeUserConfig(
+      {
+        relayUrl: "wss://relay.example",
+        namespace: "abcde",
+        token: "host-token-1234",
+        session: "abcde.laptop",
+        sessionToken: "session-token-1234",
+        credentialKind: "host-jwt",
+        expiresAt: 1_766_000_000,
+      },
+      { homeDir, now: () => 1_766_000_000_000 },
+    );
+    const parsed = readUserConfigRaw({ homeDir }) as Record<string, unknown>;
+    expect(parsed.credentialKind).toBe("host-jwt");
+    expect(parsed.expiresAt).toBe("2025-12-17T19:33:20.000Z");
+    expect(parsed.savedAt).toBe("2025-12-17T19:33:20.000Z");
+    purgeUserConfig({ homeDir });
+    const purged = readUserConfigRaw({ homeDir }) as Record<string, unknown>;
+    expect(purged.TOKIMEKI_RELAY_URL).toBe("wss://relay.example");
+    expect(purged.TOKIMEKI_NAMESPACE).toBe("abcde");
+    expect(purged.TOKIMEKI_SESSION).toBe("abcde.laptop");
+    expect(purged.TOKIMEKI_TOKEN).toBeUndefined();
+    expect(purged.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+    expect(purged.expiresAt).toBeUndefined();
+    expect(purged.credentialKind).toBeUndefined();
   });
 });

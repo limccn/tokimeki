@@ -157,6 +157,25 @@ describe("readConfigFile", () => {
     }
   });
 
+  it("ignores an expired saved token and keeps the relay identity", () => {
+    const home = makeHome();
+    writeConfig(home, {
+      TOKIMEKI_RELAY_URL: "wss://relay.example",
+      TOKIMEKI_SESSION: "abcde.laptop",
+      TOKIMEKI_TOKEN: "host-token-1234",
+      TOKIMEKI_SESSION_TOKEN: "session-token-1234",
+      credentialKind: "host-jwt",
+      expiresAt: "2020-01-01T00:00:00.000Z",
+    });
+    const result = readConfigFile({ homeDir: home });
+    expect(result.env.TOKIMEKI_RELAY_URL).toBe("wss://relay.example");
+    expect(result.env.TOKIMEKI_SESSION).toBe("abcde.laptop");
+    expect(result.env.TOKIMEKI_TOKEN).toBeUndefined();
+    expect(result.env.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+    expect(result.info.warnings.join(" ")).toContain("expired");
+    expect(result.info.warnings.join(" ")).not.toContain("host-token");
+  });
+
   it("classifies permission modes portably", () => {
     expect(checkSecretFilePermissions(0o600, "linux")).toBe("ok");
     expect(checkSecretFilePermissions(0o644, "linux")).toBe("insecure");

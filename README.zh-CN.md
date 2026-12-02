@@ -241,6 +241,7 @@ relay、ICE 凭据到期前自动刷新、TURN provider 失败后重试一次再
 - [CLI 使用](docs/cli.md)
 - [Cloudflare relay 部署 + TURN](docs/deploy-cloudflare.md)
 - [线协议](docs/protocol.md)
+- [传输威胁模型（P0/P1 调研）](docs/censorship-resistance.md)
 - [Web 终端 / TokiAPI 代理契约](docs/web-viewer.md)
 - [生产部署说明](docs/deployment.md)
 - [AI 助手技术指南](CLAUDE.md)

@@ -28,7 +28,8 @@ uses `node-pty` and `node-datachannel` native modules.
 | `tokimeki attach --listen` | Attach as a read-only snapshot-only listener (v1.1) |
 | `tokimeki doctor` | Check config, PTY support, and relay reachability |
 | `tokimeki acp list [--detect]` | List the ACP catalog; `--detect` scans PATH read-only |
-| `tokimeki history [list\|remove <session>\|clear]` | Inspect/clear saved connection history |
+| `tokimeki history [list\|remove <session>\|clear\|purge --yes]` | Inspect, clear, or drop expired history entries and saved session tokens |
+| `tokimeki config purge --yes` | Remove saved credentials from config.json; keep relay, namespace, and session |
 
 Global flags must appear before the command:
 
@@ -135,10 +136,16 @@ JWT-shaped session token is rejected. An existing file with insecure
 permissions or invalid JSON is refused (never auto-chmodded). A separate
 `~/.tokimeki/history.json` (0600, ≤20 entries) stores relay/session and, when
 the user saves it, an opaque OSS session token; host tokens, passcodes, invite
-URLs, and hosted Session JWTs are never written. `tokimeki history` lists
-non-secret metadata, `history remove <session>` deletes one entry, and
-`history clear` empties the file. Delete either file to fall back to env/
-defaults.
+URLs, and hosted Session JWTs are never written. Optional `expiresAt`,
+`credentialKind`, and `savedAt` may sit beside those keys. Old files without
+them still load. When `expiresAt` is in the past, startup ignores the saved
+host/session token and prints a warning instead of reconnecting with it.
+`tokimeki history` lists non-secret metadata, `history remove <session>`
+deletes one entry, and `history clear` empties the file. `history purge --yes`
+drops expired entries and strips saved session tokens from the rest.
+`config purge --yes` removes saved credentials and lifecycle fields, and keeps
+the relay URL, namespace, and session id. Neither command runs without
+`--yes`. Delete either file to fall back to env/defaults.
 
 On startup the host prints a banner:
 
@@ -635,4 +642,6 @@ All environment variables: [`.env.example`](../.env.example).
   credential — rotate the value in TokiAPI (or in `TOKIMEKI_NAMESPACE_TOKENS`)
   and restart hosts after a leak.
 - The relay can see terminal bytes while carrying them. P2P/TURN change the
-  transport path; this is not end-to-end encryption.
+  transport path; this is not end-to-end encryption. The threat model and
+  the TCP/TLS 443 research notes are in
+  [censorship-resistance.md](censorship-resistance.md).

@@ -15,6 +15,7 @@ import {
   MAX_HOST_TOKEN_LENGTH,
   normalizeRelayBaseUrl,
 } from "../config.js";
+import { isExpired } from "../credential-lifecycle.js";
 import { PASSCODE_PATTERN } from "../passcode.js";
 import {
   addHistoryEntry,
@@ -191,8 +192,9 @@ function historyChoices(entries: readonly HistoryEntry[]): {
     byValue.set(value, entry);
     const updated = new Date(entry.lastUsedAt).toISOString().slice(0, 16).replace("T", " ");
     const token = entry.sessionToken === undefined ? "no token" : "token saved";
+    const expiry = isExpired(entry.expiresAt) ? ", expired" : "";
     choices.push({
-      label: `${entry.session} @ ${entry.relayUrl} (${updated}, ${token})`,
+      label: `${entry.session} @ ${entry.relayUrl} (${updated}, ${token}${expiry})`,
       value,
     });
   });
@@ -225,10 +227,19 @@ async function collectFromHistory(deps: AttachWizardDeps): Promise<{
   });
   const entry = byValue.get(selected);
   if (entry === undefined) return null;
+  const jwtToken = entry.sessionToken !== undefined && looksLikeJwt(entry.sessionToken);
+  const expired = isExpired(entry.expiresAt);
+  if (jwtToken || expired) {
+    deps.prompt.print(
+      expired
+        ? `[warn] ${entry.session} expired at ${entry.expiresAt}; the saved token was not restored. Import or enter a new one.`
+        : `[warn] ${entry.session} has a hosted Session JWT in history; it was not restored.`,
+    );
+  }
   return {
     relayUrl: entry.relayUrl,
     session: entry.session,
-    sessionToken: entry.sessionToken ?? null,
+    sessionToken: jwtToken || expired ? null : (entry.sessionToken ?? null),
     ...(entry.namespace === undefined ? {} : { namespace: entry.namespace }),
   };
 }
@@ -491,6 +502,7 @@ export async function runAttachWizard(deps: AttachWizardDeps): Promise<AttachWiz
           session: initialSession ?? "",
           ...(namespace === null ? {} : { namespace }),
           ...(hostedJwt ? {} : { sessionToken: initialToken ?? undefined }),
+          ...(hostedJwt ? {} : { credentialKind: "opaque-session" as const }),
         },
         { platform: deps.platform ?? process.platform },
       );

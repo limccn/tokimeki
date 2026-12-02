@@ -328,6 +328,8 @@ env); self-contained v1.4 onboarding e2e:
 - Wire protocol: `docs/protocol.md`.
 - TUN reliability trade-off (SR-ARQ vs SCTP; v2.0 A/B plan):
   `docs/tunnel-reliability.md`.
+- Transport threat model and TCP/TLS 443 research (P0/P1 only; P2 postponed):
+  `docs/censorship-resistance.md`.
 - Production deployment: `docs/deployment.md`.
 - Agent skill: `skills/tokimeki/SKILL.md`; independent dsh plugin:
   `https://github.com/limccn/tokimeki-dsh` (`@limccn/tokimeki-dsh`).
