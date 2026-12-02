@@ -93,6 +93,7 @@ import {
   SendPacer,
   SMALL_OUTPUT_MAX_BYTES,
 } from "./send-pacing.js";
+import { printShareQr, type ShareQrResult } from "./share-qr.js";
 
 export type HostCommandKind = "claude" | "pi" | "run" | "custom";
 
@@ -109,6 +110,8 @@ export interface HostSessionDeps {
   readonly events?: CliEventWriter;
   /** Hosted anonymous invite URL (capability secret, memory only). */
   readonly hostedInviteUrl?: string;
+  /** Test seam for the startup share-QR Enter gate. */
+  readonly waitForShareQr?: (stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">;
   /** Invoked once the first relay welcome has been processed. */
   readonly onWelcome?: () => void;
 }
@@ -248,6 +251,9 @@ class HostSession {
   readonly #mode: CliMode;
   readonly #events: CliEventWriter | null;
   readonly #hostedInviteUrl: string | null;
+  readonly #waitForShareQr:
+    | ((stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">)
+    | undefined;
   readonly #onWelcome: (() => void) | undefined;
   #readyEmitted = false;
 
@@ -380,6 +386,7 @@ class HostSession {
     this.#mode = deps.mode ?? "interactive";
     this.#events = deps.events ?? null;
     this.#hostedInviteUrl = deps.hostedInviteUrl ?? null;
+    this.#waitForShareQr = deps.waitForShareQr;
     this.#onWelcome = deps.onWelcome;
     this.#fixedSize = config.ptySize ?? config.windowSize;
     this.#menuResizeState.cols = this.#fixedSize.cols;
@@ -432,6 +439,11 @@ class HostSession {
     }
 
     this.#writeSessionInfo();
+    const shareQr = await this.#maybePrintShareQr();
+    if (shareQr === "aborted") {
+      this.#cleanup();
+      return 1;
+    }
     this.#startViewport();
     this.#installLocalTerminal();
     this.#connectRelay();
@@ -453,6 +465,19 @@ class HostSession {
         // stderr may be gone during shutdown
       }
     }
+  }
+
+  async #maybePrintShareQr(): Promise<ShareQrResult> {
+    return await printShareQr({
+      enabled: this.#config.qr,
+      mode: this.#mode,
+      config: this.#config,
+      inviteUrl: this.#hostedInviteUrl,
+      passcodeRequired: this.#config.passcode !== null,
+      stdin: this.#stdin,
+      stderr: this.#stderr,
+      ...(this.#waitForShareQr === undefined ? {} : { waitForEnter: this.#waitForShareQr }),
+    });
   }
 
   #startViewport(): void {

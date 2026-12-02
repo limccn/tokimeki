@@ -16,7 +16,6 @@ import {
   ConfigError,
   HOST_NAMESPACE_PATTERN,
   isNamespaceScopedSession,
-  MAX_HOST_TOKEN_LENGTH,
   normalizeRelayBaseUrl,
   relayWhoamiUrl,
 } from "../config.js";
@@ -97,15 +96,6 @@ export function formatExpiry(expiresAt: number | null): string {
   return date.toISOString();
 }
 
-function validateTokenValue(name: string, token: string): void {
-  if (token.length === 0 || token.length > MAX_HOST_TOKEN_LENGTH) {
-    throw new ConfigError(`${name} must be 1..${MAX_HOST_TOKEN_LENGTH} characters`);
-  }
-  if (/\s/.test(token)) {
-    throw new ConfigError(`${name} must not contain whitespace`);
-  }
-}
-
 interface WhoamiResult {
   readonly ok: boolean;
   readonly message: string;
@@ -174,6 +164,13 @@ export async function validateHostCredentials(options: {
   return { ok: true, message: `relay whoami authenticated (${modeText})` };
 }
 
+function printLoginHint(prompt: PromptIO): void {
+  prompt.print("  To save an existing host token locally, run: tokimeki login");
+  prompt.print(
+    "  Or export TOKIMEKI_TOKEN + TOKIMEKI_NAMESPACE (TOKIMEKI_MASTER_TOKEN remains a deprecated alias).",
+  );
+}
+
 function printSelfHostedGuidance(prompt: PromptIO): void {
   prompt.print("");
   prompt.print("This relay is not the hosted default and no host token is configured.");
@@ -187,10 +184,19 @@ function printSelfHostedGuidance(prompt: PromptIO): void {
   prompt.print(
     "  (TOKIMEKI_MASTER_TOKEN remains a deprecated compatibility alias; recommend TOKIMEKI_TOKEN.)",
   );
+  printLoginHint(prompt);
   prompt.print("");
   prompt.print(
     "The wizard only guides you; it never runs wrangler or touches Cloudflare credentials.",
   );
+}
+
+function printAnonymousDeclinedGuidance(prompt: PromptIO): void {
+  prompt.print("");
+  prompt.print("Anonymous hosting was declined; no session was created.");
+  printLoginHint(prompt);
+  prompt.print("  Or deploy your own relay:");
+  prompt.print(`  ${DEPLOY_BUTTON_URL}`);
 }
 
 async function askRelayUrl(deps: HostWizardDeps, initial: string): Promise<string> {
@@ -342,37 +348,19 @@ export async function runHostWizard(deps: HostWizardDeps): Promise<HostWizardRes
   }
 
   if (credential === null) {
-    const hasToken = await prompt.confirm({
-      message: "Do you already have a host token for this relay?",
+    if (!isDefaultHostedRelay(relayUrl)) {
+      printSelfHostedGuidance(prompt);
+      return { env: {}, stopped: true, warnings };
+    }
+    const anonymous = await prompt.confirm({
+      message: "Start an anonymous TokiAPI session (24h, rate-limited)?",
       defaultYes: true,
     });
-    if (!hasToken) {
-      if (!isDefaultHostedRelay(relayUrl)) {
-        printSelfHostedGuidance(prompt);
-        return { env: {}, stopped: true, warnings };
-      }
-      return await runAnonymousHost(deps, relayUrl, providerOrigin, warnings);
+    if (!anonymous) {
+      printAnonymousDeclinedGuidance(prompt);
+      return { env: {}, stopped: true, warnings };
     }
-    const kind = await prompt.select({
-      message: "Credential type",
-      choices: [
-        { label: "TOKIMEKI_TOKEN (recommended)", value: "token" },
-        { label: "TOKIMEKI_MASTER_TOKEN (deprecated compatibility alias)", value: "master" },
-      ],
-    });
-    for (;;) {
-      const entered = await prompt.secret({
-        message: kind === "token" ? "Host token (hidden): " : "Master token (hidden): ",
-      });
-      try {
-        validateTokenValue(kind === "token" ? "TOKIMEKI_TOKEN" : "TOKIMEKI_MASTER_TOKEN", entered);
-        credential = entered;
-        credentialKey = kind === "token" ? "TOKIMEKI_TOKEN" : "TOKIMEKI_MASTER_TOKEN";
-        break;
-      } catch (error) {
-        prompt.print(error instanceof Error ? error.message : "invalid token");
-      }
-    }
+    return await runAnonymousHost(deps, relayUrl, providerOrigin, warnings);
   }
 
   const namespace =
@@ -447,6 +435,10 @@ async function runAnonymousHost(
   const prompt = deps.prompt;
   const tokiApiDeps: TokiApiDeps =
     deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl };
+  const passcode =
+    deps.env.TOKIMEKI_PASSCODE !== undefined && deps.env.TOKIMEKI_PASSCODE.length > 0
+      ? deps.env.TOKIMEKI_PASSCODE
+      : null;
   prompt.print("");
   prompt.print(`No host token found; requesting an anonymous namespace from ${providerOrigin} ...`);
 
@@ -456,12 +448,14 @@ async function runAnonymousHost(
   } catch (error) {
     const message = error instanceof Error ? error.message : "unable to read TokiAPI config";
     prompt.print(`[warn] ${message}`);
-    prompt.print("Anonymous hosting is unavailable right now; self-host a relay or retry later.");
+    prompt.print(
+      "Anonymous hosting is unavailable right now; self-host a relay, run tokimeki login, or retry later.",
+    );
     return { env: {}, stopped: true, warnings };
   }
   if (!publicConfig.tokimekiEnabled) {
     prompt.print("[warn] TokiAPI anonymous hosting is disabled (tokimekiEnabled=false).");
-    prompt.print("Self-host a relay or retry later.");
+    prompt.print("Self-host a relay, run tokimeki login, or retry later.");
     return { env: {}, stopped: true, warnings };
   }
   let effectiveRelay = relayUrl;
@@ -479,7 +473,9 @@ async function runAnonymousHost(
 
   for (;;) {
     try {
-      const grant = await requestAnonymousHost(providerOrigin, tokiApiDeps);
+      const grant = await requestAnonymousHost(providerOrigin, tokiApiDeps, {
+        passcodeRequired: passcode !== null,
+      });
       prompt.print(`[ok] anonymous namespace: ${grant.namespace}`);
       prompt.print(`[ok] session: ${grant.session}`);
       prompt.print(`[ok] host JWT expires at: ${formatExpiry(grant.expiresAt)}`);
@@ -490,6 +486,9 @@ async function runAnonymousHost(
         prompt.print("Share it only with the person who should attach.");
       } else {
         prompt.print("No invite URL was returned; share the viewer config from the host menu.");
+      }
+      if (passcode !== null) {
+        prompt.print("Passcode required: share it separately from the invite URL.");
       }
       const envSessionToken =
         deps.env.TOKIMEKI_SESSION_TOKEN !== undefined && deps.env.TOKIMEKI_SESSION_TOKEN.length > 0
@@ -515,6 +514,7 @@ async function runAnonymousHost(
           TOKIMEKI_NAMESPACE: grant.namespace,
           TOKIMEKI_SESSION: grant.session,
           TOKIMEKI_SESSION_TOKEN: envSessionToken,
+          ...(passcode === null ? {} : { TOKIMEKI_PASSCODE: passcode }),
         },
         ...(grant.inviteUrl === null ? {} : { inviteUrl: grant.inviteUrl }),
         ...(grant.expiresAt === null ? {} : { expiresAt: grant.expiresAt }),
@@ -541,7 +541,9 @@ async function runAnonymousHost(
         });
         if (retry) continue;
       }
-      prompt.print("Anonymous hosting failed; self-host a relay or retry later.");
+      prompt.print(
+        "Anonymous hosting failed; self-host a relay, run tokimeki login, or retry later.",
+      );
       return { env: {}, stopped: true, warnings };
     }
   }

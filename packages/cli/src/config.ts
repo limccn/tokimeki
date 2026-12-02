@@ -105,6 +105,8 @@ export interface HostConfig extends CommonConfig {
   readonly windowTuiCommands: ReadonlySet<string>;
   /** Debug log-ring capacity (F12 banner debug log page); 0 disables. */
   readonly logViewRows: number;
+  /** Opt-in startup share QR (`TOKIMEKI_QR`, mapped from --qr/--show-qr). */
+  readonly qr: boolean;
   /** Local key that opens the connection menu. */
   readonly inviteKey: InviteKey;
   readonly scrollbackLines: number;
@@ -652,6 +654,19 @@ function validateHostTokenValue(name: string, token: string): void {
 export const MIN_PASSCODE_LENGTH = 6;
 export const MAX_PASSCODE_LENGTH = 128;
 
+/** Validate a passcode value from env or an explicit CLI flag. */
+export function validatePasscodeValue(name: string, raw: string): string {
+  if (raw.length < MIN_PASSCODE_LENGTH || raw.length > MAX_PASSCODE_LENGTH) {
+    throw new ConfigError(
+      `${name} must be ${MIN_PASSCODE_LENGTH}..${MAX_PASSCODE_LENGTH} characters`,
+    );
+  }
+  if (!PASSCODE_PATTERN.test(raw)) {
+    throw new ConfigError(`${name} must use visible ASCII letters/digits and ._~@#*+=:- only`);
+  }
+  return raw;
+}
+
 /**
  * Optional session passcode (v1.2-D). Empty/whitespace means unset; line
  * breaks are rejected because the viewer sends it in a header.
@@ -661,17 +676,7 @@ function parsePasscode(env: NodeJS.ProcessEnv): string | null {
   if (raw === undefined || raw.trim().length === 0) {
     return null;
   }
-  if (raw.length < MIN_PASSCODE_LENGTH || raw.length > MAX_PASSCODE_LENGTH) {
-    throw new ConfigError(
-      `TOKIMEKI_PASSCODE must be ${MIN_PASSCODE_LENGTH}..${MAX_PASSCODE_LENGTH} characters`,
-    );
-  }
-  if (!PASSCODE_PATTERN.test(raw)) {
-    throw new ConfigError(
-      "TOKIMEKI_PASSCODE must use visible ASCII letters/digits and ._~@#*+=:- only",
-    );
-  }
-  return raw;
+  return validatePasscodeValue("TOKIMEKI_PASSCODE", raw);
 }
 
 function loadCommon(env: NodeJS.ProcessEnv, session: string): CommonConfigParts {
@@ -799,6 +804,7 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
     windowSize: parseWindowSize(env),
     windowTuiCommands: parseTuiCommandList(env.TOKIMEKI_WINDOW_TUI),
     logViewRows: parseLogViewRows(env, common.warnings),
+    qr: parseBooleanish("TOKIMEKI_QR", optionalEnv(env, "TOKIMEKI_QR"), false),
     inviteKey: parseEnum(
       "TOKIMEKI_INVITE_KEY",
       optionalEnv(env, "TOKIMEKI_INVITE_KEY"),

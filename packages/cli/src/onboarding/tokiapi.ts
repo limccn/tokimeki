@@ -356,14 +356,22 @@ export async function getPublicConfig(
   };
 }
 
+export interface AnonymousHostRequestOptions {
+  /** Ask TokiAPI to mark the invite as passcode-protected. Only the boolean is sent. */
+  readonly passcodeRequired?: boolean;
+}
+
 export async function requestAnonymousHost(
   providerOrigin: string,
   deps: TokiApiDeps = {},
+  options: AnonymousHostRequestOptions = {},
 ): Promise<AnonymousHostGrant> {
   const origin = normalizeProviderOrigin(providerOrigin);
+  const body =
+    options.passcodeRequired === true ? JSON.stringify({ passcodeRequired: true }) : "{}";
   const result = await requestJson(
     `${origin}/api/tokimeki/anon-host`,
-    { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+    { method: "POST", headers: { "content-type": "application/json" }, body },
     deps,
   );
   if (result.status !== 200 || result.body === null) {

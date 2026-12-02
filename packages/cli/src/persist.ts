@@ -62,6 +62,8 @@ export interface ConfigWriteInput {
   readonly credentialKind?: CredentialKind;
   /** Epoch seconds or milliseconds. Defaults to now when other lifecycle fields are set. */
   readonly savedAt?: number;
+  /** Remove stale master/retired host credentials before applying this save. */
+  readonly clearHostCredentials?: boolean;
 }
 
 export interface HistoryEntry {
@@ -354,6 +356,15 @@ export function writeUserConfig(
     const existing = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform) ?? {};
     const merged: Record<string, unknown> = { ...existing };
     const warnings: string[] = [];
+    if (input.clearHostCredentials === true) {
+      for (const key of [
+        "TOKIMEKI_MASTER_TOKEN",
+        "TOKIMEKI_NAMESPACE_TOKEN",
+        "TOKIMEKI_NAMESPACE_TOKENS",
+      ]) {
+        delete merged[key];
+      }
+    }
     const relayChanged =
       input.relayUrl !== undefined && existing.TOKIMEKI_RELAY_URL !== input.relayUrl;
     if (relayChanged) {
@@ -659,7 +670,13 @@ export function purgeHistory(options: PersistOptions = {}): HistoryPurgeResult {
         continue;
       }
       if (entry.sessionToken !== undefined) strippedTokens += 1;
-      const { sessionToken: _sessionToken, ...rest } = entry;
+      const {
+        sessionToken: _sessionToken,
+        expiresAt: _expiresAt,
+        credentialKind: _credentialKind,
+        savedAt: _savedAt,
+        ...rest
+      } = entry;
       kept.push(rest);
     }
     const written = writeHistoryEntriesLocked(kept, options);

@@ -6,10 +6,59 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.11] - 2026-12-02
+
+### Added
+
+- Anonymous-first interactive host: with no credential and the default hosted
+  relay, `tokimeki claude` / `tokimeki host` offers a default-yes anonymous
+  TokiAPI session, calls `anon-host`, and prints the invite URL once. Daemon
+  mode never offers anonymous hosting.
+- `tokimeki login`: authenticate a Host JWT or static namespace token from
+  `TOKIMEKI_TOKEN` or a hidden prompt, validate it with `/auth/whoami`, and
+  save the relay/token/namespace + `credentialKind` to
+  `~/.tokimeki/config.json`. Master tokens are rejected and session tokens are
+  never written.
+- `tokimeki host`: first-argument dispatcher (no args = claude;
+  claude/pi/ACP/allow-listed commands host directly; unknown/`--` use run
+  semantics).
+- `--passcode <value>` for host and attach (flag wins over
+  `TOKIMEKI_PASSCODE`); attach's explicit value suppresses the invite prompt.
+  The flag is an explicit argv-visibility exception; env remains preferred.
+- Opt-in `--qr` / `--show-qr` (or `TOKIMEKI_QR=1`) startup share QR on stderr,
+  with an Enter gate before the viewport and a plain
+  `[tokimeki] share URL: <url>` line when an invite URL exists (also non-TTY).
+  QR pixels require an interactive TTY; no stdout/event/file share channel.
+- Agent/harness help: `tokimeki --help` now documents the stdout/stderr
+  contract, daemon events, exit codes, config precedence, and examples;
+  `attach --help` and `login --help` cover their inputs.
+- Optional credential lifecycle metadata (`expiresAt`, `credentialKind`,
+  `savedAt`) in `~/.tokimeki/config.json` and `history.json`; expired saved
+  credentials are ignored and reported without echoing values.
+- `tokimeki config purge --yes` removes saved credentials and lifecycle fields
+  while keeping the relay URL, namespace, and session; `tokimeki history purge
+  --yes` drops expired entries, strips saved session tokens, and clears their
+  lifecycle metadata.
+- Credential-lifecycle and P0/P1 transport threat-model documentation.
+- Pinned `uqr` renderer for the opt-in terminal share QR.
+
 ### Changed
 
+- The interactive host wizard no longer asks "Do you already have a host
+  token?", shows a credential-type selector, or prompts for a token; env
+  credentials and `tokimeki login` replace manual entry.
+- Daemon mode with no host credential now explains that anonymous hosting and
+  prompts are unavailable and points to env/login.
 - F12 size presets: `m` is now 60x48 (phone portrait) and `l` adds 120x18
   (phone landscape).
+
+### Fixed
+
+- An expired saved host credential (including a file with no
+  `credentialKind`) now also drops the deprecated `TOKIMEKI_MASTER_TOKEN`
+  fallback instead of silently authenticating as the single owner.
+- `tokimeki history purge --yes` now clears stale `expiresAt`/`credentialKind`/
+  `savedAt` metadata after stripping session tokens.
 
 ## [0.1.10] - 2026-11-30
 
@@ -521,7 +570,8 @@ First public release.
 > P2P-only AEAD/ARQ tunnel; F1.1 added opt-in XOR parity for single-loss
 > recovery. The 0.1.0 limitation above is kept as the release-time record.
 
-[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.10...HEAD
+[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.11...HEAD
+[0.1.11]: https://github.com/limccn/tokimeki/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/limccn/tokimeki/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/limccn/tokimeki/compare/v0.1.8...v0.1.9
 [0.1.8]: https://github.com/limccn/tokimeki/compare/v0.1.7...v0.1.8

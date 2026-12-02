@@ -23,6 +23,10 @@ export interface GlobalFlags {
   readonly interactive?: boolean;
   readonly daemon?: boolean;
   readonly configPath?: string;
+  /** Opt-in startup share QR (host only); alias `--show-qr`. */
+  readonly qr?: boolean;
+  /** Explicit session passcode; host+attach only. Visible in argv by design. */
+  readonly passcode?: string;
   /** Remaining argv (without the top-level global flags). */
   readonly rest: readonly string[];
 }
@@ -37,6 +41,8 @@ export function parseGlobalFlags(argv: readonly string[]): GlobalFlags {
   let interactive: boolean | undefined;
   let daemon: boolean | undefined;
   let configPath: string | undefined;
+  let qr: boolean | undefined;
+  let passcode: string | undefined;
   let index = 0;
   while (index < argv.length) {
     const arg = argv[index] ?? "";
@@ -69,12 +75,40 @@ export function parseGlobalFlags(argv: readonly string[]): GlobalFlags {
       index += 1;
       continue;
     }
+    if (arg === "--qr" || arg === "--show-qr") {
+      qr = true;
+      index += 1;
+      continue;
+    }
+    if (arg.startsWith("--qr=") || arg.startsWith("--show-qr=")) {
+      throw new ConfigError("--qr/--show-qr do not take a value");
+    }
+    if (arg === "--passcode") {
+      const value = argv[index + 1];
+      if (value === undefined || value.length === 0) {
+        throw new ConfigError("--passcode requires a value");
+      }
+      passcode = value;
+      index += 2;
+      continue;
+    }
+    if (arg.startsWith("--passcode=")) {
+      const value = arg.slice("--passcode=".length);
+      if (value.length === 0) {
+        throw new ConfigError("--passcode requires a value");
+      }
+      passcode = value;
+      index += 1;
+      continue;
+    }
     break;
   }
   return {
     ...(interactive === undefined ? {} : { interactive }),
     ...(daemon === undefined ? {} : { daemon }),
     ...(configPath === undefined ? {} : { configPath }),
+    ...(qr === undefined ? {} : { qr }),
+    ...(passcode === undefined ? {} : { passcode }),
     rest: argv.slice(index),
   };
 }

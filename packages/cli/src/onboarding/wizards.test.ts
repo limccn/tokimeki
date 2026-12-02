@@ -67,19 +67,17 @@ function jsonResponse(status: number, body: unknown): Response {
 }
 
 describe("host wizard", () => {
-  it("collects an existing TOKIMEKI_TOKEN path and validates whoami", async () => {
+  it("uses an existing TOKIMEKI_TOKEN and validates whoami without a token prompt", async () => {
     const prompt = new FakePrompt({
       text: ["", "abcde"],
-      secret: ["host-token-1234"],
-      confirm: [true, false, false],
-      select: ["token"],
+      confirm: [false],
     });
     const fetchImpl = vi.fn(async () =>
       jsonResponse(200, { authMode: "namespace", namespace: "abcde" }),
     ) as unknown as typeof fetch;
     const result = await runHostWizard({
       prompt,
-      env: {},
+      env: { TOKIMEKI_TOKEN: "host-token-1234" },
       fetchImpl,
       platform: process.platform,
     });
@@ -93,21 +91,20 @@ describe("host wizard", () => {
     expect(result.env.TOKIMEKI_SESSION).toBeUndefined();
     expect(prompt.printed.join("\n")).toContain("[ok] relay whoami authenticated");
     expect(prompt.printed.join("\n")).not.toContain("host-token-1234");
+    expect(prompt.printed.join("\n")).not.toContain("Do you already have a host token");
   });
 
   it("clears an inherited namespace when using the master token", async () => {
     const prompt = new FakePrompt({
       text: [""],
-      secret: ["master-token-1234"],
-      confirm: [true, false, false],
-      select: ["master"],
+      confirm: [false],
     });
     const fetchImpl = vi.fn(async () =>
       jsonResponse(200, { authMode: "master", namespace: "*" }),
     ) as unknown as typeof fetch;
     const result = await runHostWizard({
       prompt,
-      env: { TOKIMEKI_NAMESPACE: "abcde" },
+      env: { TOKIMEKI_NAMESPACE: "abcde", TOKIMEKI_MASTER_TOKEN: "master-token-1234" },
       fetchImpl,
       platform: process.platform,
     });
@@ -133,7 +130,7 @@ describe("host wizard", () => {
   it("requests an anonymous host grant from TokiAPI", async () => {
     const prompt = new FakePrompt({
       text: [""],
-      confirm: [false, false],
+      confirm: [true, false],
     });
     const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
       if (String(url).endsWith("/api/config")) {
@@ -143,6 +140,7 @@ describe("host wizard", () => {
         });
       }
       expect(init?.method).toBe("POST");
+      expect(init?.body).toBe("{}");
       return jsonResponse(200, {
         success: true,
         token: "anon-host-jwt",
@@ -170,10 +168,29 @@ describe("host wizard", () => {
     expect(prompt.printed.join("\n")).toContain("2026-11-27T06:53:00.000Z");
     expect(prompt.printed.join("\n")).toContain("Invite URL (capability secret");
     expect(prompt.printed.join("\n")).not.toContain("anon-host-jwt");
+    expect(prompt.printed.join("\n")).not.toContain("Do you already have a host token");
+  });
+
+  it("stops without POSTing when anonymous hosting is declined", async () => {
+    const prompt = new FakePrompt({ text: [""], confirm: [false] });
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(200, { tokimekiEnabled: true, tokimekiRelayUrl: "" }),
+    ) as unknown as typeof fetch;
+    const result = await runHostWizard({
+      prompt,
+      env: {},
+      fetchImpl,
+      platform: process.platform,
+    });
+    expect(result.stopped).toBe(true);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    const printed = prompt.printed.join("\n");
+    expect(printed).toContain("tokimeki login");
+    expect(printed).toContain("TOKIMEKI_TOKEN");
   });
 
   it("does not call TokiAPI when the provider is disabled", async () => {
-    const prompt = new FakePrompt({ text: [""], confirm: [false] });
+    const prompt = new FakePrompt({ text: [""], confirm: [true] });
     const fetchImpl = vi.fn(async () =>
       jsonResponse(200, { tokimekiEnabled: false, tokimekiRelayUrl: "" }),
     ) as unknown as typeof fetch;
@@ -185,6 +202,36 @@ describe("host wizard", () => {
     });
     expect(result.stopped).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it("sends passcodeRequired and keeps the passcode in the overlay", async () => {
+    const prompt = new FakePrompt({ text: [""], confirm: [true, false] });
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      if (String(url).endsWith("/api/config")) {
+        return jsonResponse(200, {
+          tokimekiEnabled: true,
+          tokimekiRelayUrl: "wss://relay.tokiapi.app",
+        });
+      }
+      expect(JSON.parse(String(init?.body))).toEqual({ passcodeRequired: true });
+      return jsonResponse(200, {
+        success: true,
+        token: "anon-host-jwt",
+        namespace: "ab12",
+        session: "ab12.calm-otter",
+        inviteUrl: "https://tokiapi.app/#t-code123",
+      });
+    }) as unknown as typeof fetch;
+    const result = await runHostWizard({
+      prompt,
+      env: { TOKIMEKI_PASSCODE: "abc123" },
+      fetchImpl,
+      platform: process.platform,
+    });
+    expect(result.stopped).toBeUndefined();
+    expect(result.env.TOKIMEKI_PASSCODE).toBe("abc123");
+    expect(prompt.printed.join("\n")).toContain("Passcode required");
+    expect(prompt.printed.join("\n")).not.toContain("abc123");
   });
 });
 

@@ -262,6 +262,9 @@ describe("connection history", () => {
     const after = readHistory({ homeDir });
     expect(after.entries.map((entry) => entry.session)).toEqual(["fresh.one"]);
     expect(after.entries[0]?.sessionToken).toBeUndefined();
+    expect(after.entries[0]?.expiresAt).toBeUndefined();
+    expect(after.entries[0]?.credentialKind).toBeUndefined();
+    expect(after.entries[0]?.savedAt).toBeUndefined();
   });
 });
 

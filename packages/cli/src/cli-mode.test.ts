@@ -55,4 +55,34 @@ describe("parseGlobalFlags", () => {
     expect(() => parseGlobalFlags(["--config"])).toThrow(/requires a file path/);
     expect(() => parseGlobalFlags(["--config="])).toThrow(/requires a file path/);
   });
+
+  it("parses --passcode and --passcode= before the command only", () => {
+    expect(parseGlobalFlags(["--passcode", "abc123", "claude"])).toEqual({
+      passcode: "abc123",
+      rest: ["claude"],
+    });
+    expect(parseGlobalFlags(["--passcode=abc123", "attach"])).toEqual({
+      passcode: "abc123",
+      rest: ["attach"],
+    });
+    expect(parseGlobalFlags(["claude", "--passcode", "abc123"])).toEqual({
+      rest: ["claude", "--passcode", "abc123"],
+    });
+  });
+
+  it("rejects a missing --passcode value", () => {
+    expect(() => parseGlobalFlags(["--passcode"])).toThrow(/requires a value/);
+    expect(() => parseGlobalFlags(["--passcode="])).toThrow(/requires a value/);
+  });
+
+  it("parses the QR aliases and rejects value forms", () => {
+    expect(parseGlobalFlags(["--qr", "claude"])).toEqual({ qr: true, rest: ["claude"] });
+    expect(parseGlobalFlags(["--show-qr", "host", "claude"])).toEqual({
+      qr: true,
+      rest: ["host", "claude"],
+    });
+    expect(() => parseGlobalFlags(["--qr=true", "claude"])).toThrow(/do not take a value/);
+    expect(() => parseGlobalFlags(["--show-qr=false", "claude"])).toThrow(/do not take a value/);
+    expect(parseGlobalFlags(["claude", "--qr"])).toEqual({ rest: ["claude", "--qr"] });
+  });
 });

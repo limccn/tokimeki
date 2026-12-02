@@ -18,10 +18,10 @@ machine. Data can travel over:
 The relay also carries control/signaling, auth, snapshots, ACKs and flow
 control. It is self-hostable on Cloudflare Workers + Durable Objects.
 
-## Release identity (0.1.10)
+## Release identity (0.1.11)
 
-- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.10`.
-- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.10`; the CLI
+- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.11`.
+- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.11`; the CLI
   depends on it. Publish protocol **before** the CLI.
 - Relay package `@limccn/tokimeki-relay` is private; deploy with Wrangler, not npm.
 - License: Apache-2.0 (`LICENSE`, `NOTICE`).
@@ -156,13 +156,24 @@ assets/              README icon
 
 ## CLI notes
 
-- `cli.ts` wires `claude`, `pi`, `run -- <cmd>`, the 9-command ACP
-  allow-list (`acp list [--detect]`), `attach` (`--listen`; optional share
-  URL/`TOKIMEKI_ATTACH_URL`), `doctor`, and `history`; top-level
-  `--interactive`/`--daemon`/`--config` flags are consumed before the command.
-  Runtime config comes from env (`.env.example` is the reference) merged with
+- `cli.ts` wires `claude`, `pi`, `run -- <cmd>`, `host` (first-argument
+  dispatcher: no args = claude, unknown/`--` = run), the 9-command ACP
+  allow-list (`acp list [--detect]`), `login` (host token only; whoami +
+  config.json), `attach` (`--listen`; optional share URL/`TOKIMEKI_ATTACH_URL`),
+  `doctor`, and `history`/`config purge`; top-level
+  `--interactive`/`--daemon`/`--config`/`--qr`/`--show-qr`/`--passcode` flags
+  are consumed before the command. Runtime config comes from env
+  (`.env.example` is the reference) merged with
   `--config`/`TOKIMEKI_CONFIG_FILE` > `TOKIMEKI_CONFIG` > config.json >
   defaults (`config-file.ts`; host credentials are selected per source layer).
+- Anonymous-first host: interactive `tokimeki claude`/`host` with no credential
+  and the default hosted relay confirms a default-yes anonymous TokiAPI session,
+  calls `anon-host`, and prints the invite URL once. Daemon mode never offers
+  it. `--passcode <value>` (host+attach) is an explicit argv exception; prefer
+  `TOKIMEKI_PASSCODE`. `--qr`/`--show-qr` (or `TOKIMEKI_QR=1`) prints the share
+  QR to stderr before the viewport, waits for Enter, and prints
+  `[tokimeki] share URL: <url>` when an invite exists (even non-TTY); no
+  stdout/event/file share channel. `login` never writes a session token.
   Daemon mode emits `tokimeki-event: ` JSON on stderr (ready/status/error/
   report); stdout stays terminal bytes or the doctor report. See
   `cli-mode.ts`, `events.ts`, `doctor-gate.ts`, and `onboarding/`. Host auth accepts `TOKIMEKI_TOKEN` (opaque Host JWT
@@ -256,7 +267,14 @@ env); self-contained v1.4 onboarding e2e:
 - Never log tokens, auth headers, `Authorization` values, JWKS content, TURN
   credentials, signal payloads, or terminal content.
 - Tokens travel in headers/stdin/0600 env files, never in argv, query strings,
-  README examples, or committed files.
+  README examples, or committed files. The single documented exception is the
+  user-selected `--passcode <value>` CLI convenience flag (passcodes only, not
+  tokens); it is argv-visible, redacted from logs/events, never persisted, and
+  docs/help recommend `TOKIMEKI_PASSCODE`.
+- The opt-in `--qr`/`--show-qr` share QR and the stderr
+  `[tokimeki] share URL:` line intentionally display a capability secret on
+  stderr; they never write stdout, daemon events, or files. QR pixels require
+  an interactive TTY; daemon/non-TTY prints no pixels.
 - The relay can see terminal bytes by design; P2P/TURN change the transport,
   not the trust model. Do not describe the relay as end-to-end encrypted.
   TUN's default `session-token` keyMode is derivable by the relay; only
@@ -266,7 +284,14 @@ env); self-contained v1.4 onboarding e2e:
 - Production deploy/provider/secret changes need explicit user approval.
 - Scan changes for master/session/TURN secrets before committing.
 
-## Known limitations (0.1.10)
+## Known limitations (0.1.11)
+
+- The v1.8.1 CLI surface (anonymous-first host, `login`, `host`, `--passcode`,
+  `--qr`/`--show-qr`, harness help) is unit-tested; it was not exercised
+  against production TokiAPI/relay in this round. QR pixels require a real TTY;
+  daemon/non-TTY prints only the stderr `share URL:` line when an invite URL
+  exists. `--passcode` is argv-visible by design; docs recommend
+  `TOKIMEKI_PASSCODE`.
 
 - Strict NAT↔NAT (including P2P attempts and relay fallback) and real Claude/pi
   TUI interaction were manually confirmed at the e2e layer on 2026-11-16; this

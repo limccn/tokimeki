@@ -1,2 +1,6 @@
 tokimeki
 Copyright 2026 limccn
+
+Third-party dependencies (installed separately via npm, not bundled):
+- uqr 0.1.3 — MIT — Copyright (c) Project Nayuki; Copyright (c) 2023
+  Anthony Fu <https://github.com/antfu> — https://github.com/unjs/uqr

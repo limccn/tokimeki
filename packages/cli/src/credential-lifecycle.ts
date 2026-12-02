@@ -78,9 +78,10 @@ export function isExpired(expiresAt: string | undefined, now = Date.now()): bool
 /**
  * Which saved env keys must not be loaded after expiry.
  *
- * A missing kind with an expiry fails closed and drops both host and session
- * tokens. Relay URL, namespace, and session id stay so the user can see where
- * the file pointed.
+ * A missing kind with an expiry fails closed and drops every saved host and
+ * session credential, including the deprecated master-token fallback, so an
+ * expired file can never silently authenticate as the single owner. Relay URL,
+ * namespace, and session id stay so the user can see where the file pointed.
  */
 export function expiredCredentialKeys(
   lifecycle: StoredLifecycle,
@@ -88,14 +89,7 @@ export function expiredCredentialKeys(
 ): readonly string[] {
   if (!isExpired(lifecycle.expiresAt, now)) return [];
   if (lifecycle.credentialKind === "opaque-session") return ["TOKIMEKI_SESSION_TOKEN"];
-  if (
-    lifecycle.credentialKind === "namespace-token" ||
-    lifecycle.credentialKind === "static-namespace" ||
-    lifecycle.credentialKind === "host-jwt"
-  ) {
-    return ["TOKIMEKI_TOKEN", "TOKIMEKI_SESSION_TOKEN"];
-  }
-  return ["TOKIMEKI_TOKEN", "TOKIMEKI_SESSION_TOKEN"];
+  return ["TOKIMEKI_TOKEN", "TOKIMEKI_MASTER_TOKEN", "TOKIMEKI_SESSION_TOKEN"];
 }
 
 export function applyLifecycle(

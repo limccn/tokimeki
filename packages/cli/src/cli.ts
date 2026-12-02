@@ -17,6 +17,7 @@ import { runAttachSession } from "./attach/attach-session.js";
 import { type CliMode, parseGlobalFlags, resolveCliMode } from "./cli-mode.js";
 import { readCliVersion } from "./client-info.js";
 import { runDoctor } from "./commands/doctor.js";
+import { LoginError, runLogin } from "./commands/login.js";
 import {
   type AttachConfig,
   ConfigError,
@@ -25,13 +26,23 @@ import {
   loadAttachConfig,
   loadDoctorConfig,
   loadHostConfig,
+  validatePasscodeValue,
 } from "./config.js";
 import { resolveConfigEnv } from "./config-file.js";
 import { isExpired } from "./credential-lifecycle.js";
 import { runDoctorGate } from "./doctor-gate.js";
 import { type CliEventErrorCode, type CliEventWriter, createCliEventWriter } from "./events.js";
+import {
+  AGENT_HARNESS_HELP,
+  ATTACH_HELP,
+  EXAMPLES_HELP,
+  GLOBAL_FLAGS_HELP,
+  KEY_INPUTS_HELP,
+  LOGIN_HELP,
+} from "./help.js";
 import { type HostCommandKind, runHostSession } from "./host/host-session.js";
 import { buildLocalCommand, isLocalHelpPassthrough } from "./host/pty-command.js";
+import { formatHostHelp, resolveHostDispatch } from "./host-dispatch.js";
 import { createRedactor, formatError, isLogLevel, Logger, type LogLevel } from "./logger.js";
 import { parseAttachUrl } from "./onboarding/attach-url.js";
 import {
@@ -261,6 +272,9 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       return 2;
     }
   }
+  if (globalFlags.passcode !== undefined) {
+    knownSecrets.add(globalFlags.passcode);
+  }
   const userArgs = [...globalFlags.rest];
 
   const events = createCliEventWriter({
@@ -334,12 +348,52 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       ? undefined
       : { path: globalFlags.configPath, source: "flag" as const };
   const configFile = flagConfigFile ?? existingConfigFile;
-  const nonHostCommands = new Set(["attach", "doctor", "acp", "history", "config"]);
+  const nonHostCommands = new Set(["attach", "doctor", "acp", "history", "config", "login"]);
   if (configFile !== undefined && commandName !== undefined && nonHostCommands.has(commandName)) {
     return fail(
       new ConfigError(
         "--config / TOKIMEKI_CONFIG_FILE are only supported for host commands (claude, pi, run, or an ACP command)",
       ),
+      2,
+      "config_invalid",
+    );
+  }
+
+  if (globalFlags.passcode !== undefined && userArgs.length === 0) {
+    return fail(
+      new ConfigError(
+        "--passcode requires a command after the value (tokimeki --passcode <value> <command>)",
+      ),
+      2,
+      "config_invalid",
+    );
+  }
+  const classifySwitchCommand = (
+    name: string | undefined,
+  ): "host" | "attach" | "non-host" | "unknown" | "help" => {
+    if (name === undefined || name === "help" || isInformational([name])) return "help";
+    if (name === "claude" || name === "pi" || name === "run" || name === "host") return "host";
+    if (name === "attach") return "attach";
+    if (nonHostCommands.has(name)) return "non-host";
+    if (
+      !name.startsWith("-") &&
+      parseTuiCommandList(env.TOKIMEKI_WINDOW_TUI).has(commandBasename(name, platform))
+    ) {
+      return "host";
+    }
+    return "unknown";
+  };
+  const switchCommand = classifySwitchCommand(commandName);
+  if (globalFlags.qr === true && (switchCommand === "attach" || switchCommand === "non-host")) {
+    return fail(
+      new ConfigError("--qr/--show-qr are only supported for host commands"),
+      2,
+      "config_invalid",
+    );
+  }
+  if (globalFlags.passcode !== undefined && switchCommand === "non-host") {
+    return fail(
+      new ConfigError("--passcode is supported for host and attach commands"),
       2,
       "config_invalid",
     );
@@ -398,10 +452,42 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     let inviteUrl: string | undefined;
     let wizardWarnings: readonly string[] = [];
 
+    if (globalFlags.qr === true) {
+      effectiveEnv = { ...effectiveEnv, TOKIMEKI_QR: "1" };
+    }
+    if (globalFlags.passcode !== undefined) {
+      effectiveEnv = { ...effectiveEnv, TOKIMEKI_PASSCODE: globalFlags.passcode };
+      knownSecrets.add(globalFlags.passcode);
+    }
+    const effectivePasscode = effectiveEnv.TOKIMEKI_PASSCODE;
+    if (effectivePasscode !== undefined && effectivePasscode.length > 0) {
+      try {
+        validatePasscodeValue(
+          globalFlags.passcode === undefined ? "TOKIMEKI_PASSCODE" : "--passcode",
+          effectivePasscode,
+        );
+      } catch (error) {
+        return fail(error, 2, "config_invalid");
+      }
+    }
+
     const gate = runDoctorGate({ command: "host", env: effectiveEnv, mode });
     if (!gate.ok) {
       if (mode === "daemon") {
         const issue = gate.issues[0];
+        const hasHostCredential =
+          (effectiveEnv.TOKIMEKI_TOKEN !== undefined && effectiveEnv.TOKIMEKI_TOKEN.length > 0) ||
+          (effectiveEnv.TOKIMEKI_MASTER_TOKEN !== undefined &&
+            effectiveEnv.TOKIMEKI_MASTER_TOKEN.length > 0);
+        if (!hasHostCredential) {
+          return fail(
+            new ConfigError(
+              `${issue?.message ?? "host configuration is incomplete"}; daemon mode does not offer anonymous hosting. Set TOKIMEKI_TOKEN (with TOKIMEKI_NAMESPACE) or TOKIMEKI_MASTER_TOKEN, or run tokimeki login interactively.`,
+            ),
+            2,
+            "config_invalid",
+          );
+        }
         return fail(
           new ConfigError(issue?.message ?? "host configuration is incomplete"),
           2,
@@ -582,10 +668,15 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     let listener = listenerFlag;
     let wizard: AttachWizardResult | null = null;
 
-    const attachUrl = urlArg ?? resolved.env.TOKIMEKI_ATTACH_URL;
+    if (globalFlags.passcode !== undefined) {
+      effectiveEnv = { ...effectiveEnv, TOKIMEKI_PASSCODE: globalFlags.passcode };
+      knownSecrets.add(globalFlags.passcode);
+    }
+
+    const attachUrl = urlArg ?? effectiveEnv.TOKIMEKI_ATTACH_URL;
     if (attachUrl !== undefined && attachUrl.length > 0) {
       try {
-        const prepared = await resolveAttachUrl(attachUrl, listenerFlag, resolved.env);
+        const prepared = await resolveAttachUrl(attachUrl, listenerFlag, effectiveEnv);
         effectiveEnv = prepared.env;
         listener = prepared.listener;
       } catch (error) {
@@ -846,6 +937,49 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     }
   };
 
+  const loginAction = async (): Promise<number> => {
+    let resolved: ReturnType<typeof resolveConfigEnv>;
+    try {
+      resolved = resolveConfigEnv(env, configEnvOptions);
+    } catch (error) {
+      return fail(error, 2, "config_invalid");
+    }
+    const interactive = mode === "interactive";
+    const prompt = interactive ? makePrompt() : undefined;
+    try {
+      await runLogin({
+        env: resolved.env,
+        explicitEnv: env,
+        interactive,
+        ...(prompt === undefined ? {} : { prompt }),
+        print: (line) => {
+          try {
+            stderr.write(`${line}\n`);
+          } catch {
+            // stderr may be closed
+          }
+        },
+        ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+        ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+        platform,
+      });
+      return 0;
+    } catch (error) {
+      if (error instanceof LoginError) {
+        const code =
+          error.kind === "invalid"
+            ? "unauthorized"
+            : error.kind === "unavailable"
+              ? "unavailable"
+              : "network";
+        return fail(error, 1, code);
+      }
+      return fail(error, error instanceof ConfigError ? 2 : 1, "config_invalid");
+    } finally {
+      prompt?.close();
+    }
+  };
+
   // Dynamic TUI subcommands: any non-option first arg whose basename is in the
   // ACP allow-list (TOKIMEKI_WINDOW_TUI or the built-in 9-command default) is
   // hosted directly. The list is also the allow-list: unknown commands never
@@ -854,7 +988,9 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     "claude",
     "pi",
     "run",
+    "host",
     "attach",
+    "login",
     "doctor",
     "acp",
     "history",
@@ -904,14 +1040,15 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     "after",
     [
       "",
-      "Global options (before the command):",
-      "  --interactive           force interactive onboarding (TTY required)",
-      "  --daemon                force daemon/harness mode (no prompts)",
-      "  --config <file>         host from a TokiAPI tokimeki-config.json envelope",
+      GLOBAL_FLAGS_HELP,
       "",
-      "ACP commands: tokimeki <acp> (claude, pi, codex, gemini, cursor, aider,",
-      "  opencode, goose, amp) or tokimeki run -- <cmd>; see: tokimeki acp list",
-      "Attach from a TokiAPI share URL: tokimeki attach https://<origin>/#t-<code>",
+      AGENT_HARNESS_HELP,
+      "",
+      KEY_INPUTS_HELP,
+      "",
+      EXAMPLES_HELP,
+      "",
+      "Docs: docs/cli.md; ACP list: tokimeki acp list",
     ].join("\n"),
   );
 
@@ -958,12 +1095,54 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     });
 
   program
+    .command("host")
+    .description("Host a TUI command (dispatches by the first argument)")
+    .helpOption(false)
+    .allowUnknownOption(true)
+    .argument("[args...]")
+    .action(async (args: string[] | undefined) => {
+      const dispatch = resolveHostDispatch(
+        args ?? [],
+        parseTuiCommandList(env.TOKIMEKI_WINDOW_TUI),
+      );
+      if (dispatch.kind === "help") {
+        stdout.write(`${formatHostHelp()}\n`);
+        exitCode = 0;
+        return;
+      }
+      if (dispatch.kind === "usage") {
+        printError(new ConfigError(dispatch.message));
+        exitCode = 2;
+        return;
+      }
+      if (dispatch.kind === "custom" && isLocalHelpPassthrough(dispatch.args)) {
+        try {
+          exitCode = await runLocal(dispatch.command, dispatch.args, env, platform);
+        } catch (error) {
+          printError(error);
+          exitCode = 1;
+        }
+        return;
+      }
+      exitCode = await hostAction(dispatch.kind, dispatch.command, dispatch.args);
+    });
+
+  program
     .command("attach")
     .description("Attach to a hosted session")
     .argument("[url]", "TokiAPI share URL (https://<origin>/#t-<code>)")
     .option("--listen", "attach as a read-only listener (snapshot-only)")
+    .addHelpText("after", `\n${ATTACH_HELP}`)
     .action(async (url: string | undefined, options: { listen?: boolean }) => {
       exitCode = await attachAction(options.listen === true, url);
+    });
+
+  program
+    .command("login")
+    .description("Authenticate a host token and save it to ~/.tokimeki/config.json")
+    .addHelpText("after", `\n${LOGIN_HELP}`)
+    .action(async () => {
+      exitCode = await loginAction();
     });
 
   program
@@ -984,7 +1163,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
 
   program
     .command("history")
-    .description("Inspect or clear saved connection history")
+    .description("Inspect, purge, or clear saved connection history")
     .argument("[action]", "list (default), remove, clear, or purge")
     .argument("[session]", "session name for `remove`")
     .option("--yes", "confirm history purge")
