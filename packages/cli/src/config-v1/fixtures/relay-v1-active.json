@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "active": "default",
+  "entries": {
+    "default": {
+      "namespace": "yaya3",
+      "relayUrl": "wss://relay.tokiapi.app",
+      "alias": "default",
+      "credentialKind": "host-jwt",
+      "shareProvider": "tokiapi",
+      "tokiapiOrigin": "https://tokiapi.app",
+      "expiresAt": "2026-12-04T00:00:00.000Z",
+      "savedAt": "2026-12-03T00:00:00.000Z",
+      "lastUsedAt": "2026-12-03T00:00:00.000Z"
+    }
+  }
+}

@@ -5,9 +5,6 @@ export const GLOBAL_FLAGS_HELP = [
   "  --interactive           force interactive onboarding (TTY required)",
   "  --daemon                force daemon/harness mode (no prompts)",
   "  --config <file>         host-only TokiAPI tokimeki-config.json envelope",
-  "  --qr, --show-qr         print a share QR before the viewport (host only);",
-  "                          stderr also gets a plain `share URL:` line when an",
-  "                          invite URL exists, even without a TTY",
   "  --passcode <value>      session passcode for host and attach (visible in",
   "                          argv; prefer TOKIMEKI_PASSCODE)",
 ].join("\n");
@@ -21,6 +18,8 @@ export const AGENT_HARNESS_HELP = [
   "  Exit codes: 0 success, 1 runtime/connection, 2 configuration/usage.",
   "  Global flags must precede the command; flags after it belong to the TUI.",
   "  tokimeki attach <share-url> is the no-config viewer path.",
+  "  Interactive TTY hosts print the share URL and QR on stderr by default;",
+  "  daemon/non-TTY hosts print neither and create no TokiAPI invite.",
   "  --passcode is the only argv secret exception; use TOKIMEKI_PASSCODE for",
   "  automation and CI.",
 ].join("\n");
@@ -29,11 +28,13 @@ export const KEY_INPUTS_HELP = [
   "Key environment/config inputs:",
   "  TOKIMEKI_RELAY_URL, TOKIMEKI_TOKEN, TOKIMEKI_NAMESPACE,",
   "  TOKIMEKI_SESSION, TOKIMEKI_SESSION_TOKEN, TOKIMEKI_PASSCODE,",
-  "  TOKIMEKI_QR, TOKIMEKI_MODE, TOKIMEKI_CONFIG, TOKIMEKI_CONFIG_FILE,",
-  "  TOKIMEKI_ATTACH_URL.",
+  "  TOKIMEKI_MODE, TOKIMEKI_CONFIG, TOKIMEKI_CONFIG_FILE,",
+  "  TOKIMEKI_CREDENTIAL, TOKIMEKI_ATTACH_URL.",
   "  Precedence: explicit env > --config/TOKIMEKI_CONFIG_FILE (host-only)",
-  "               > TOKIMEKI_CONFIG > ~/.tokimeki/config.json > defaults",
-  "  tokimeki login writes relay/token/namespace through the five-key config writer.",
+  "               > TOKIMEKI_CONFIG > ~/.tokimeki/credentials > config.json",
+  "               > defaults",
+  "  tokimeki login writes ~/.tokimeki/credentials and makes it active;",
+  "  tokimeki relay list|current|use|refresh|remove|import manages stored relays.",
 ].join("\n");
 
 export const EXAMPLES_HELP = [
@@ -41,7 +42,7 @@ export const EXAMPLES_HELP = [
   "  tokimeki claude                     anonymous-first host (no env needed)",
   "  tokimeki host                       same as: tokimeki claude",
   "  tokimeki login                      save a host token",
-  "  tokimeki --show-qr host claude      QR + share URL line on stderr",
+  "  tokimeki host claude                interactive host; share output is default",
   "  tokimeki --passcode <value> attach  passcode without a prompt",
   '  tokimeki attach "https://...#t-..." # TokiAPI invite',
   "  tokimeki attach --listen            read-only viewer",
@@ -66,5 +67,6 @@ export const LOGIN_HELP = [
   "  Token: explicit process TOKIMEKI_TOKEN or a hidden prompt (no token flag).",
   "  A config.json token is never reused silently; run login to re-authenticate.",
   "  TOKIMEKI_MASTER_TOKEN is rejected and stays in the environment.",
-  "  Writes relay/token/namespace + credentialKind to ~/.tokimeki/config.json.",
+  "  Writes one credentials line (namespace, token, relay URL) and sets it active;",
+  "  relay metadata (kind/provider/expiry) goes to ~/.tokimeki/relay.json.",
 ].join("\n");

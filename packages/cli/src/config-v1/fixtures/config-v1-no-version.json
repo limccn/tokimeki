@@ -1,0 +1,5 @@
+{
+  "TOKIMEKI_RELAY_URL": "wss://relay.tokiapi.app",
+  "TOKIMEKI_SESSION": "yaya3.laptop",
+  "TOKIMEKI_SESSION_TOKEN": "test-session-token"
+}

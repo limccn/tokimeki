@@ -6,6 +6,8 @@ import { describe, expect, it, vi } from "vitest";
 
 import { type CliDeps, type DoctorRunHooks, main } from "./cli.js";
 import type { AttachConfig, DoctorConfig, HostConfig } from "./config.js";
+import { upsertStoredCredential } from "./config-v1/operations.js";
+import { readCredentialStore, readRelayStateStore } from "./config-v1/store.js";
 import type { HostCommandKind } from "./host/host-session.js";
 import type { Logger } from "./logger.js";
 import { addHistoryEntry, readHistory, readUserConfigRaw, writeUserConfig } from "./persist.js";
@@ -116,7 +118,7 @@ describe("v1.4 CLI onboarding wiring", () => {
     writeFileSync(
       path,
       JSON.stringify({
-        v: 2,
+        version: 1,
         relayUrl: "wss://relay.example",
         token: "file-host-token",
         namespace: "abcde",
@@ -156,32 +158,21 @@ describe("v1.4 CLI onboarding wiring", () => {
     expect(rejected.stderr()).not.toContain("abc123");
   });
 
-  it("maps --qr/--show-qr to the host and rejects non-host commands", async () => {
+  it("no longer accepts the removed --qr/--show-qr global flags", async () => {
     for (const flag of ["--qr", "--show-qr"]) {
       const runHost = makeRunHost();
-      const { deps } = harness(hostEnv, { extra: { runHost } });
-      expect(await main(["node", "tokimeki", flag, "claude"], deps)).toBe(0);
-      const config = runHost.mock.calls[0]?.[0] as HostConfig;
-      expect(config.qr).toBe(true);
+      const { deps, stderr } = harness(hostEnv, { extra: { runHost } });
+      expect(await main(["node", "tokimeki", flag, "claude"], deps)).toBe(1);
+      expect(runHost).not.toHaveBeenCalled();
+      expect(stderr()).toContain("unknown option");
     }
 
-    const dispatched = makeRunHost();
-    const viaHost = harness(hostEnv, { extra: { runHost: dispatched } });
-    expect(await main(["node", "tokimeki", "--qr", "host", "claude"], viaHost.deps)).toBe(0);
-    expect(dispatched).toHaveBeenCalledTimes(1);
-
-    const dynamic = makeRunHost();
-    const dynamicRun = harness(hostEnv, { extra: { runHost: dynamic } });
-    expect(await main(["node", "tokimeki", "--qr", "codex"], dynamicRun.deps)).toBe(0);
-    expect(dynamic.mock.calls[0]?.[3]).toBe("custom");
-
-    const attach = harness(hostEnv);
-    expect(await main(["node", "tokimeki", "--qr", "attach"], attach.deps)).toBe(2);
-    expect(attach.stderr()).toContain("only supported for host commands");
-
     const help = harness({});
-    expect(await main(["node", "tokimeki", "--qr", "--help"], help.deps)).toBe(0);
+    expect(await main(["node", "tokimeki", "--help"], help.deps)).toBe(0);
+    expect(help.stdout()).not.toContain("--qr");
+    expect(help.stdout()).not.toContain("--show-qr");
 
+    // Flags after a hosted command stay opaque to the CLI and reach the TUI.
     const runLocal = vi.fn(async (): Promise<number> => 0);
     const passthrough = harness({}, { extra: { runLocal } });
     expect(await main(["node", "tokimeki", "claude", "--qr", "--help"], passthrough.deps)).toBe(0);
@@ -238,8 +229,27 @@ describe("v1.4 CLI onboarding wiring", () => {
     expect(stderr()).toContain("daemon mode does not offer anonymous hosting");
   });
 
-  it("rejects --config for attach and login", async () => {
-    for (const command of ["attach", "login"]) {
+  it("lists relay credentials through the CLI without tokens", async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "tokimeki-cli-relay-"));
+    upsertStoredCredential(
+      {
+        namespace: "yaya3",
+        token: "cli-relay-token",
+        relayUrl: "wss://relay.example",
+        alias: "default",
+      },
+      { homeDir, platform: process.platform },
+    );
+    const { deps, stdout } = harness({}, { extra: { homeDir } });
+    expect(await main(["node", "tokimeki", "relay", "list"], deps)).toBe(0);
+    expect(stdout()).toContain("default");
+    expect(stdout()).toContain("yaya3");
+    expect(stdout()).not.toContain("cli-relay-token");
+    expect(readCredentialStore({ homeDir }).document.entries[0]?.token).toBe("cli-relay-token");
+  });
+
+  it("rejects --config for attach, login, and relay", async () => {
+    for (const command of ["attach", "login", "relay"]) {
       const { deps, stderr } = harness({});
       const code = await main(["node", "tokimeki", "--config", "cfg.json", command], deps);
       expect(code).toBe(2);
@@ -247,7 +257,7 @@ describe("v1.4 CLI onboarding wiring", () => {
     }
   });
 
-  it("logs in from the environment without a prompt and saves the config", async () => {
+  it("logs in from the environment without a prompt and saves the credential store", async () => {
     const homeDir = mkdtempSync(join(tmpdir(), "tokimeki-cli-login-"));
     const fetchImpl = vi.fn(
       async () =>
@@ -264,11 +274,14 @@ describe("v1.4 CLI onboarding wiring", () => {
     expect(stdout()).toBe("");
     expect(stderr()).toContain("[ok] authenticated (auth=namespace, namespace=abcde)");
     expect(stderr()).not.toContain("host-token-1234");
-    expect(readUserConfigRaw({ homeDir })).toMatchObject({
-      TOKIMEKI_RELAY_URL: "wss://relay.example",
-      TOKIMEKI_TOKEN: "host-token-1234",
-      TOKIMEKI_NAMESPACE: "abcde",
+    expect(readCredentialStore({ homeDir }).document.entries[0]).toMatchObject({
+      relayUrl: "wss://relay.example",
+      token: "host-token-1234",
+      namespace: "abcde",
+    });
+    expect(readRelayStateStore({ homeDir }).state.entries.abcde).toMatchObject({
       credentialKind: "namespace-token",
+      shareProvider: "none",
     });
   });
 
@@ -461,6 +474,15 @@ describe("v1.4 CLI onboarding wiring", () => {
       },
       { homeDir, platform: process.platform },
     );
+    upsertStoredCredential(
+      {
+        namespace: "abcde",
+        token: "stored-host-token-1234",
+        relayUrl: "wss://relay.example",
+        shareProvider: "none",
+      },
+      { homeDir, platform: process.platform },
+    );
     addHistoryEntry(
       {
         relayUrl: "wss://relay.example",
@@ -475,6 +497,7 @@ describe("v1.4 CLI onboarding wiring", () => {
     const unconfirmedConfig = harness({}, { extra: { homeDir, platform: process.platform } });
     expect(await main(["node", "tokimeki", "config", "purge"], unconfirmedConfig.deps)).toBe(2);
     expect(readUserConfigRaw({ homeDir })?.TOKIMEKI_TOKEN).toBe("host-token-1234");
+    expect(readCredentialStore({ homeDir }).document.entries).toHaveLength(1);
 
     const config = harness({}, { extra: { homeDir, platform: process.platform } });
     expect(await main(["node", "tokimeki", "config", "purge", "--yes"], config.deps)).toBe(0);
@@ -484,6 +507,9 @@ describe("v1.4 CLI onboarding wiring", () => {
     expect(purgedConfig?.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
     expect(purgedConfig?.TOKIMEKI_RELAY_URL).toBe("wss://relay.example");
     expect(purgedConfig?.expiresAt).toBeUndefined();
+    expect(readCredentialStore({ homeDir }).document.entries).toHaveLength(0);
+    expect(readRelayStateStore({ homeDir }).state.entries).toEqual({});
+    expect(readRelayStateStore({ homeDir }).state.active).toBeUndefined();
 
     const unconfirmedHistory = harness({}, { extra: { homeDir, platform: process.platform } });
     expect(await main(["node", "tokimeki", "history", "purge"], unconfirmedHistory.deps)).toBe(2);
@@ -532,6 +558,138 @@ describe("v1.4 CLI onboarding wiring", () => {
     expect(runLocal).toHaveBeenCalledWith("claude", ["--help"], {}, process.platform);
   });
 
+  it("requests a TokiAPI share invite for an interactive TTY host", async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "tokimeki-cli-share-"));
+    upsertStoredCredential(
+      {
+        namespace: "abcde",
+        token: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig",
+        relayUrl: "wss://relay.tokiapi.app",
+        credentialKind: "host-jwt",
+        shareProvider: "tokiapi",
+        tokiapiOrigin: "https://tokiapi.app",
+      },
+      { homeDir, platform: process.platform },
+    );
+    const fetchImpl = vi.fn(async (url: string, init?: RequestInit) => {
+      expect(url).toBe("https://tokiapi.app/api/tokimeki/host/invite");
+      expect(init?.method).toBe("POST");
+      expect(new Headers(init?.headers).get("X-Tokimeki-Token")).toBe(
+        "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig",
+      );
+      return new Response(
+        JSON.stringify({
+          webUrl: "https://tokiapi.app/#t-code123",
+          attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as unknown as typeof fetch;
+    const runHost = makeRunHost();
+    const { deps, stderr } = harness({}, { isTTY: true, extra: { homeDir, runHost, fetchImpl } });
+    expect(await main(["node", "tokimeki", "claude"], deps)).toBe(0);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(runHost).toHaveBeenCalledTimes(1);
+    expect(stderr()).not.toContain("eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig");
+    expect(stderr()).not.toContain("https://tokiapi.app/#t-code123");
+  });
+
+  it("refuses to send the Host JWT to an unbound TokiAPI origin", async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "tokimeki-cli-share-origin-"));
+    upsertStoredCredential(
+      {
+        namespace: "abcde",
+        token: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig",
+        relayUrl: "wss://relay.tokiapi.app",
+        credentialKind: "host-jwt",
+        shareProvider: "tokiapi",
+        tokiapiOrigin: "https://attacker.example",
+      },
+      { homeDir, platform: process.platform },
+    );
+    const fetchImpl = vi.fn() as unknown as typeof fetch;
+    const runHost = makeRunHost();
+    const { deps, stderr } = harness({}, { isTTY: true, extra: { homeDir, runHost, fetchImpl } });
+    expect(await main(["node", "tokimeki", "claude"], deps)).toBe(0);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(runHost).toHaveBeenCalledTimes(1);
+    expect(stderr()).toContain("not bound to the credential relay");
+    expect(stderr()).not.toContain("eyJhbGciOiJFUzI1NiJ9");
+  });
+
+  it("does not request a share invite in daemon mode or for static credentials", async () => {
+    const daemonHome = mkdtempSync(join(tmpdir(), "tokimeki-cli-share-daemon-"));
+    upsertStoredCredential(
+      {
+        namespace: "abcde",
+        token: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig",
+        relayUrl: "wss://relay.tokiapi.app",
+        credentialKind: "host-jwt",
+        shareProvider: "tokiapi",
+        tokiapiOrigin: "https://tokiapi.app",
+      },
+      { homeDir: daemonHome, platform: process.platform },
+    );
+    const daemonFetch = vi.fn() as unknown as typeof fetch;
+    const daemonHost = makeRunHost();
+    const daemon = harness(
+      {},
+      { extra: { homeDir: daemonHome, runHost: daemonHost, fetchImpl: daemonFetch } },
+    );
+    expect(await main(["node", "tokimeki", "claude"], daemon.deps)).toBe(0);
+    expect(daemonFetch).not.toHaveBeenCalled();
+    expect(daemonHost).toHaveBeenCalledTimes(1);
+
+    const staticHome = mkdtempSync(join(tmpdir(), "tokimeki-cli-share-static-"));
+    upsertStoredCredential(
+      {
+        namespace: "abcde",
+        token: "static-host-token",
+        relayUrl: "wss://relay.example",
+        credentialKind: "namespace-token",
+        shareProvider: "none",
+      },
+      { homeDir: staticHome, platform: process.platform },
+    );
+    const staticFetch = vi.fn() as unknown as typeof fetch;
+    const staticHost = makeRunHost();
+    const staticTty = harness(
+      {},
+      { isTTY: true, extra: { homeDir: staticHome, runHost: staticHost, fetchImpl: staticFetch } },
+    );
+    expect(await main(["node", "tokimeki", "claude"], staticTty.deps)).toBe(0);
+    expect(staticFetch).not.toHaveBeenCalled();
+    expect(staticHost).toHaveBeenCalledTimes(1);
+  });
+
+  it("continues hosting with a warning when the share invite fails", async () => {
+    const homeDir = mkdtempSync(join(tmpdir(), "tokimeki-cli-share-fail-"));
+    upsertStoredCredential(
+      {
+        namespace: "abcde",
+        token: "eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig",
+        relayUrl: "wss://relay.tokiapi.app",
+        credentialKind: "host-jwt",
+        shareProvider: "tokiapi",
+        tokiapiOrigin: "https://tokiapi.app",
+      },
+      { homeDir, platform: process.platform },
+    );
+    const fetchImpl = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ error: { message: "temporarily unavailable" } }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        }),
+    ) as unknown as typeof fetch;
+    const runHost = makeRunHost();
+    const { deps, stderr } = harness({}, { isTTY: true, extra: { homeDir, runHost, fetchImpl } });
+    expect(await main(["node", "tokimeki", "claude"], deps)).toBe(0);
+    expect(runHost).toHaveBeenCalledTimes(1);
+    expect(stderr()).toContain("share invite unavailable");
+    expect(stderr()).not.toContain("eyJhbGciOiJFUzI1NiJ9.eyJzdWIiOiI0MiJ9.sig");
+  });
+
   it("rejects flags after host and accepts --config before host", async () => {
     const misplaced = harness(hostEnv);
     expect(await main(["node", "tokimeki", "host", "--config", "f"], misplaced.deps)).toBe(2);
@@ -542,7 +700,7 @@ describe("v1.4 CLI onboarding wiring", () => {
     writeFileSync(
       path,
       JSON.stringify({
-        v: 2,
+        version: 1,
         relayUrl: "wss://relay.example",
         token: "file-host-token",
         namespace: "abcde",

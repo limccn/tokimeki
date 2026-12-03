@@ -25,7 +25,7 @@ const ACP_COMMAND_SET: ReadonlySet<string> = new Set(
 );
 
 const GLOBAL_FLAG_HINT =
-  'global flags must precede "host" (for example: tokimeki --config <file> host claude; tokimeki --qr host claude)';
+  'global flags must precede "host" (for example: tokimeki --config <file> host claude; tokimeki --daemon host claude)';
 
 export function resolveHostDispatch(
   args: readonly string[],
@@ -85,8 +85,8 @@ export function formatHostHelp(): string {
     "  tokimeki host htop [args]     host any command (run semantics)",
     "  tokimeki host -- bash         explicit run separator",
     "",
-    "Global flags (--daemon, --interactive, --config, --qr/--show-qr,",
-    "--passcode) must precede the command: tokimeki --daemon host claude.",
+    "Global flags (--daemon, --interactive, --config, --passcode) must precede",
+    "the command: tokimeki --daemon host claude.",
     'Flags after "host" are rejected; use "--" to pass a leading flag to a command.',
   ].join("\n");
 }

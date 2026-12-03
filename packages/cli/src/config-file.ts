@@ -179,7 +179,7 @@ export interface ConfigEnvelopeFile {
 }
 
 /**
- * Read a TokiAPI-downloaded `tokimeki-config.json` (v1/v2 envelope).
+ * Read a TokiAPI-downloaded `tokimeki-config.json` (version 1 envelope).
  *
  * The file is read-only, must be a regular non-symlink file, is capped at
  * 64 KiB, and must be 0600 on POSIX when it contains credentials. Error
@@ -275,6 +275,16 @@ function findCredential(layer: Record<string, string>): string | null {
  * - A non-empty retired `TOKIMEKI_NAMESPACE_TOKEN` anywhere is a `ConfigError`
  *   telling the user to rename it to `TOKIMEKI_TOKEN`.
  */
+export type ConfigLayerSource = "environment" | "config-file" | "envelope" | "config-json" | "none";
+
+export interface ResolvedConfigEnv {
+  readonly env: NodeJS.ProcessEnv;
+  readonly file: ConfigFileInfo;
+  readonly warnings: readonly string[];
+  readonly hostCredentialSource: ConfigLayerSource;
+  readonly relaySource: ConfigLayerSource;
+}
+
 export function resolveConfigEnv(
   processEnv: NodeJS.ProcessEnv,
   options: {
@@ -283,7 +293,7 @@ export function resolveConfigEnv(
     enabled?: boolean;
     configFile?: { readonly path: string; readonly source: "flag" | "env" };
   } = {},
-): { env: NodeJS.ProcessEnv; file: ConfigFileInfo; warnings: readonly string[] } {
+): ResolvedConfigEnv {
   const warnings: string[] = [];
   const enabled = options.enabled !== false;
 
@@ -360,9 +370,21 @@ export function resolveConfigEnv(
     }
   }
   const labels = ["environment", "the --config file", "TOKIMEKI_CONFIG", "the config file"];
+  const layerSources: readonly ConfigLayerSource[] = [
+    "environment",
+    "config-file",
+    "envelope",
+    "config-json",
+  ];
   if (winningIndex < 0) {
     winningIndex = layers.length; // no credential anywhere: merge everything
   }
+  const hostCredentialSource =
+    winningIndex >= layers.length ? "none" : (layerSources[winningIndex] ?? "none");
+  const relaySourceIndex = layers.findIndex(
+    (layer) => typeof layer.TOKIMEKI_RELAY_URL === "string" && layer.TOKIMEKI_RELAY_URL.length > 0,
+  );
+  const relaySource = relaySourceIndex < 0 ? "none" : (layerSources[relaySourceIndex] ?? "none");
 
   // Partial-file guard: if the effective relay URL comes from the --config
   // layer, the host credential must come from that same layer.
@@ -423,8 +445,9 @@ export function resolveConfigEnv(
   // envelope stage cannot re-inject a credential the layer selection dropped.
   delete merged.TOKIMEKI_CONFIG;
   delete merged.TOKIMEKI_CONFIG_FILE;
+  delete merged.TOKIMEKI_CREDENTIAL;
 
-  return { env: merged, file: fileInfo, warnings };
+  return { env: merged, file: fileInfo, warnings, hostCredentialSource, relaySource };
 }
 
 function pickFirstNonEmpty(...values: Array<string | undefined>): string | null {

@@ -105,8 +105,10 @@ export interface HostConfig extends CommonConfig {
   readonly windowTuiCommands: ReadonlySet<string>;
   /** Debug log-ring capacity (F12 banner debug log page); 0 disables. */
   readonly logViewRows: number;
-  /** Opt-in startup share QR (`TOKIMEKI_QR`, mapped from --qr/--show-qr). */
-  readonly qr: boolean;
+  /** TokiAPI share eligibility from stored credential metadata. */
+  readonly shareProvider: "tokiapi" | "none";
+  /** TokiAPI origin for share API calls; null for self-hosted/static. */
+  readonly tokiapiOrigin: string | null;
   /** Local key that opens the connection menu. */
   readonly inviteKey: InviteKey;
   readonly scrollbackLines: number;
@@ -161,6 +163,11 @@ export interface HostConfigInputs {
   readonly env?: NodeJS.ProcessEnv;
   readonly cwd?: string;
   readonly hostname?: string;
+  /** Metadata from the config-v1 credential store (no token values). */
+  readonly storedCredential?: {
+    readonly shareProvider?: "tokiapi" | "none";
+    readonly tokiapiOrigin?: string | null;
+  };
 }
 
 const V11_ENV_VARS = [
@@ -269,7 +276,7 @@ export function parseBooleanish(name: string, raw: string | undefined, fallback:
   throw new ConfigError(`${name} must be a boolean-like value (1/0/true/false)`);
 }
 
-function isLoopbackHostname(hostname: string): boolean {
+export function isLoopbackHostname(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
   return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
@@ -804,7 +811,8 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
     windowSize: parseWindowSize(env),
     windowTuiCommands: parseTuiCommandList(env.TOKIMEKI_WINDOW_TUI),
     logViewRows: parseLogViewRows(env, common.warnings),
-    qr: parseBooleanish("TOKIMEKI_QR", optionalEnv(env, "TOKIMEKI_QR"), false),
+    shareProvider: inputs.storedCredential?.shareProvider ?? "none",
+    tokiapiOrigin: inputs.storedCredential?.tokiapiOrigin ?? null,
     inviteKey: parseEnum(
       "TOKIMEKI_INVITE_KEY",
       optionalEnv(env, "TOKIMEKI_INVITE_KEY"),

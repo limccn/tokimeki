@@ -135,12 +135,15 @@ export function parseConfigEnvelope(raw: string): Record<string, string> {
     throw new ConfigEnvelopeError("TOKIMEKI_CONFIG must be a JSON object");
   }
   const record = parsed as Record<string, unknown>;
-  const version = record.version ?? record.v;
-  // v2 adds optional namespace/expiresAt/passcodeRequired fields used by the
-  // TokiAPI viewer config; unknown fields are ignored, so the CLI consumes the
-  // same keys as v1 and only accepts the newer version marker.
-  if (version !== undefined && version !== 1 && version !== 2) {
-    throw new ConfigEnvelopeError("TOKIMEKI_CONFIG.version must be 1 or 2");
+  // Before 1.0 every portable envelope is version 1 and the marker is
+  // optional. `v`/`v:2` are ambiguous, so only the explicit `version` key is
+  // accepted and only the value 1 is valid.
+  if (record.v !== undefined) {
+    throw new ConfigEnvelopeError('TOKIMEKI_CONFIG must use "version": 1, not "v"');
+  }
+  const version = record.version;
+  if (version !== undefined && version !== 1) {
+    throw new ConfigEnvelopeError("TOKIMEKI_CONFIG.version must be 1");
   }
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(record)) {

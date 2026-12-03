@@ -138,22 +138,25 @@ tokimeki attach
 
 `tokimeki doctor` 用于检查本地 PTY 与 relay 配置。
 
-### v1.8.1 / CLI 0.1.11：零配置 host、login、host 别名、passcode 与二维码
+### v1.8.2 / CLI 0.1.12：零配置 host、login、relay 管理与默认分享
 
 - **匿名优先**：没有 host 凭证时，交互式 `tokimeki claude` / `tokimeki host`
-  会默认 Yes 提议 24 小时匿名 TokiAPI 会话，CLI 调用 `anon-host` 并只打印一次
-  invite URL。daemon 模式不提供匿名 host。
-- **`tokimeki login`**：从 `TOKIMEKI_TOKEN` 或隐藏输入读取 Host JWT /
-  namespace token，验证 whoami 后写入 `~/.tokimeki/config.json`；拒绝
-  `TOKIMEKI_MASTER_TOKEN`，不打印 token。
+  会默认 Yes 提议 24 小时匿名 TokiAPI 会话并调用 `anon-host`。分享 URL/二维码
+  在 onboarding 之后、viewport 之前显示。daemon 模式不提供匿名 host，也不创建
+  TokiAPI invite。
+- **`tokimeki login` 与 `tokimeki relay`**：login 从 `TOKIMEKI_TOKEN` 或隐藏
+  输入读取 Host JWT / namespace token，验证 whoami 后写入
+  `~/.tokimeki/credentials` 并设为 active；`relay list|current|use|refresh|
+  remove|import` 管理已保存 relay，且从不打印 token。拒绝
+  `TOKIMEKI_MASTER_TOKEN`。
 - **`tokimeki host`**：按第一个参数分发；无参数 = claude，未知命令/`--` = run。
   全局 flag 必须放在 `host` 之前。
 - **`--passcode <value>`**（host/attach）或 `TOKIMEKI_PASSCODE`。flag 会出现在
   argv（shell history/`ps`/CI），生产环境优先用环境变量。
-- **`--qr` / `--show-qr`**（或 `TOKIMEKI_QR=1`）：在 viewport 前向 stderr
-  打印分享二维码并等待 Enter；存在 invite URL 时同时输出
-  `[tokimeki] share URL: <url>`（非 TTY 也会输出）。stdout/daemon 事件/文件
-  不变，daemon/non-TTY 不打印二维码像素。
+- **TTY 默认分享**：交互式 host 在 viewport 前向 stderr 打印 share web URL、
+  attach 页面 URL 和终端二维码，并等待 Enter。`--qr`/`--show-qr` 与
+  `TOKIMEKI_QR` 已移除。daemon/non-TTY 不打印任何分享内容。静态/自建凭证
+  改为打印 relay onboarding-site URL。
 - `tokimeki --help` 现在是 agent/harness 契约：stdout/stderr、daemon 事件、
   退出码 0/1/2、配置优先级与示例。
 
@@ -287,10 +290,10 @@ relay、ICE 凭据到期前自动刷新、TURN provider 失败后重试一次再
 
 ## 状态
 
-`0.1.11` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新，以及 v1.8.1 零配置表面（匿名优先 host、`tokimeki login`、`tokimeki host`、`--passcode`、可选 `--qr`/`--show-qr` 与 stderr share URL 行、agent/harness help）。从
+`0.1.12` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新，以及 config v1/零配置表面（匿名优先 host、`tokimeki login`、`tokimeki relay`、`tokimeki host`、`--passcode`、TTY 默认 share URL/二维码、version 1 信封、agent/harness help）。从
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) 安装（同时镜像到 GitHub
 Packages，见 [docs/release.md](docs/release.md)），或查看
-[v0.1.11 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.11)。
+[v0.1.12 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.12)。
 P2P 直连是尽力而为；TURN 或 Worker relay 是可靠回退。已知限制与 v1.1
 功能演进见 [CHANGELOG.md](CHANGELOG.md) 与 [`CLAUDE.md`](CLAUDE.md)。
 

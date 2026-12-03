@@ -33,10 +33,10 @@ function writeEnvelope(dir: string, name: string, body: unknown): string {
 const posixOnly = process.platform === "win32" ? it.skip : it;
 
 describe("readConfigEnvelopeFile", () => {
-  it("parses v1 and v2 envelopes and ignores unknown fields", () => {
+  it("parses version 1 envelopes and ignores unknown fields", () => {
     const dir = tempDir();
-    const path = writeEnvelope(dir, "v2.json", {
-      v: 2,
+    const path = writeEnvelope(dir, "v1.json", {
+      version: 1,
       relayUrl: "wss://relay.example",
       token: "host-token",
       namespace: "abcde",
@@ -65,8 +65,10 @@ describe("readConfigEnvelopeFile", () => {
     const invalid = join(dir, "invalid.json");
     writeFileSync(invalid, "{", { mode: 0o600 });
     expect(() => readConfigEnvelopeFile(invalid)).toThrow(/valid JSON/);
-    const unsupported = writeEnvelope(dir, "v9.json", { v: 9 });
+    const unsupported = writeEnvelope(dir, "v9.json", { version: 9 });
     expect(() => readConfigEnvelopeFile(unsupported)).toThrow(/version/);
+    const ambiguous = writeEnvelope(dir, "v.json", { v: 1, token: "host-token" });
+    expect(() => readConfigEnvelopeFile(ambiguous)).toThrow(/version/);
     const oversized = join(dir, "big.json");
     writeFileSync(oversized, JSON.stringify({ token: "x".repeat(70_000) }), { mode: 0o600 });
     expect(() => readConfigEnvelopeFile(oversized)).toThrow(/larger/);

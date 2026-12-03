@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { describe, expect, it, vi } from "vitest";
-import { runAttachWizard } from "./attach-wizard.js";
+import { parseViewerConfigJson, runAttachWizard } from "./attach-wizard.js";
 import { runHostWizard } from "./host-wizard.js";
 import type { PromptIO } from "./prompt.js";
 
@@ -88,7 +88,7 @@ describe("host wizard", () => {
       TOKIMEKI_NAMESPACE: "abcde",
     });
     expect(result.env.TOKIMEKI_SESSION_TOKEN).toMatch(/^[A-Za-z0-9_-]{40,}$/);
-    expect(result.env.TOKIMEKI_SESSION).toBeUndefined();
+    expect(result.env.TOKIMEKI_SESSION).toBe("");
     expect(prompt.printed.join("\n")).toContain("[ok] relay whoami authenticated");
     expect(prompt.printed.join("\n")).not.toContain("host-token-1234");
     expect(prompt.printed.join("\n")).not.toContain("Do you already have a host token");
@@ -112,6 +112,33 @@ describe("host wizard", () => {
     expect(result.env.TOKIMEKI_NAMESPACE).toBe("");
     expect(result.env.TOKIMEKI_TOKEN).toBeUndefined();
     expect(result.warnings.join("\n")).toContain("ignored with TOKIMEKI_MASTER_TOKEN");
+  });
+
+  it("recovers when a saved session belongs to a previous namespace", async () => {
+    const prompt = new FakePrompt({
+      text: [""],
+      confirm: [false, false],
+    });
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(200, { authMode: "namespace", namespace: "yaya3" }),
+    ) as unknown as typeof fetch;
+    const result = await runHostWizard({
+      prompt,
+      env: {
+        TOKIMEKI_TOKEN: "host-token-1234",
+        TOKIMEKI_NAMESPACE: "yaya3",
+        TOKIMEKI_SESSION: "vgym.jolly-termite",
+      },
+      fetchImpl,
+      platform: process.platform,
+    });
+    expect(result.stopped).toBeUndefined();
+    expect(result.env.TOKIMEKI_NAMESPACE).toBe("yaya3");
+    expect(result.env.TOKIMEKI_SESSION).toBe("");
+    const printed = prompt.printed.join("\n");
+    expect(printed).toContain(
+      'saved session "vgym.jolly-termite" does not match namespace "yaya3"',
+    );
   });
 
   it("guides self-hosted users to the deploy button and stops", async () => {
@@ -146,7 +173,8 @@ describe("host wizard", () => {
         token: "anon-host-jwt",
         namespace: "ab12",
         session: "ab12.calm-otter",
-        inviteUrl: "https://tokiapi.app/#t-code123",
+        webUrl: "https://tokiapi.app/#t-code123",
+        attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
         expiresAt: "2026-11-27T06:53:00.000Z",
       });
     }) as unknown as typeof fetch;
@@ -164,9 +192,12 @@ describe("host wizard", () => {
       TOKIMEKI_SESSION: "ab12.calm-otter",
       TOKIMEKI_SESSION_TOKEN: expect.stringMatching(/^[A-Za-z0-9_-]{40,}$/),
     });
-    expect(result.inviteUrl).toBe("https://tokiapi.app/#t-code123");
+    expect(result.shareArtifact).toEqual({
+      webUrl: "https://tokiapi.app/#t-code123",
+      attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+    });
     expect(prompt.printed.join("\n")).toContain("2026-11-27T06:53:00.000Z");
-    expect(prompt.printed.join("\n")).toContain("Invite URL (capability secret");
+    expect(prompt.printed.join("\n")).toContain("share URL and terminal QR");
     expect(prompt.printed.join("\n")).not.toContain("anon-host-jwt");
     expect(prompt.printed.join("\n")).not.toContain("Do you already have a host token");
   });
@@ -361,6 +392,21 @@ describe("attach wizard", () => {
       TOKIMEKI_SESSION_TOKEN: "opaque-viewer-token",
     });
     expect(result.hostedJwt).toBe(false);
+  });
+
+  it("rejects legacy v/v2 viewer config markers", () => {
+    for (const marker of [{ v: 1 }, { v: 2 }, { version: 2 }]) {
+      expect(() =>
+        parseViewerConfigJson(
+          JSON.stringify({
+            ...marker,
+            relayUrl: "ws://127.0.0.1:8787",
+            session: "abcde.laptop",
+            sessionToken: "opaque-viewer-token",
+          }),
+        ),
+      ).toThrow(/version/);
+    }
   });
 
   it("rejects a viewer invite combined with --listen", async () => {

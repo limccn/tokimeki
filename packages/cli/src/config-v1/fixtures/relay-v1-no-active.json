@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "entries": {
+    "yaya3": {
+      "namespace": "yaya3",
+      "relayUrl": "wss://relay.tokiapi.app",
+      "credentialKind": "namespace-token",
+      "shareProvider": "none"
+    }
+  }
+}

@@ -24,7 +24,7 @@ import {
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 
-import { ConfigError } from "./config.js";
+import { ConfigError, isNamespaceScopedSession } from "./config.js";
 import { CONFIG_FILE_MAX_BYTES, checkSecretFilePermissions } from "./config-file.js";
 import {
   applyLifecycle,
@@ -252,7 +252,7 @@ function withFileLock<T>(targetPath: string, action: () => T): T {
  * Atomic 0600 write: same-directory temp file -> fsync -> rename.
  * The directory itself is created 0700 when missing.
  */
-function atomicWriteJson(path: string, value: unknown, platform: NodeJS.Platform): string[] {
+function atomicWriteFile(path: string, content: string, platform: NodeJS.Platform): string[] {
   const dir = dirname(path);
   const warnings: string[] = [];
   try {
@@ -267,7 +267,7 @@ function atomicWriteJson(path: string, value: unknown, platform: NodeJS.Platform
   let fd: number | null = null;
   try {
     fd = openSync(tempPath, "wx", 0o600);
-    writeSync(fd, `${JSON.stringify(value, null, 2)}\n`);
+    writeSync(fd, content);
     fsyncSync(fd);
     closeSync(fd);
     fd = null;
@@ -312,6 +312,62 @@ function atomicWriteJson(path: string, value: unknown, platform: NodeJS.Platform
     }
   }
   return warnings;
+}
+
+function atomicWriteJson(path: string, value: unknown, platform: NodeJS.Platform): string[] {
+  return atomicWriteFile(path, `${JSON.stringify(value, null, 2)}\n`, platform);
+}
+
+export interface PrivateTextFile {
+  readonly text: string;
+  readonly mode: number;
+}
+
+/** Read a regular, non-symlink text file with a byte cap. */
+export function readPrivateTextFile(
+  path: string,
+  maxBytes: number,
+  platform: NodeJS.Platform,
+): PrivateTextFile | null {
+  let stats: import("node:fs").Stats;
+  try {
+    stats = lstatSync(path);
+  } catch (error) {
+    if (describeErrorCode(error) === "ENOENT") return null;
+    throw new ConfigError(`unable to read ${path}: ${describeErrorCode(error)}`);
+  }
+  if (stats.isSymbolicLink()) {
+    throw new ConfigError(`${path} must not be a symbolic link`);
+  }
+  if (!stats.isFile()) {
+    throw new ConfigError(`${path} is not a regular file`);
+  }
+  if (stats.size > maxBytes) {
+    throw new ConfigError(`${path} is larger than ${maxBytes} bytes`);
+  }
+  let text: string;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    throw new ConfigError(`unable to read ${path}: ${describeErrorCode(error)}`);
+  }
+  void platform;
+  return { text, mode: stats.mode };
+}
+
+/** Atomic 0600 text write with the same directory/rename rules as config. */
+export function writePrivateTextFile(
+  path: string,
+  text: string,
+  platform: NodeJS.Platform,
+): string[] {
+  ensureParentDirectory(path);
+  return atomicWriteFile(path, text, platform);
+}
+
+/** Expose the per-file lock for config-v1 cross-file operations. */
+export function withPersistFileLock<T>(targetPath: string, action: () => T): T {
+  return withFileLock(targetPath, action);
 }
 
 /**
@@ -365,6 +421,53 @@ export function writeUserConfig(
         delete merged[key];
       }
     }
+    const previousNamespace =
+      typeof existing.TOKIMEKI_NAMESPACE === "string" ? existing.TOKIMEKI_NAMESPACE : "";
+    const namespaceChanged =
+      input.namespace !== undefined &&
+      previousNamespace !== input.namespace &&
+      (previousNamespace.length > 0 || input.namespace.length > 0);
+    const existingSession =
+      typeof existing.TOKIMEKI_SESSION === "string" && existing.TOKIMEKI_SESSION.length > 0
+        ? existing.TOKIMEKI_SESSION
+        : null;
+    // A session is still reusable after a namespace rewrite when it already
+    // belongs to the new namespace (for example a hand-written config without
+    // TOKIMEKI_NAMESPACE). Root (empty namespace) accepts any valid session id.
+    if (namespaceChanged && input.token === undefined) {
+      // A namespace rewrite without a replacement token cannot retain the old
+      // namespace's host credential. This also covers saves that supply a
+      // session (the attach wizard), which skip the sessionCompatible branch.
+      for (const key of [
+        "TOKIMEKI_TOKEN",
+        "TOKIMEKI_MASTER_TOKEN",
+        "TOKIMEKI_NAMESPACE_TOKEN",
+        "TOKIMEKI_NAMESPACE_TOKENS",
+      ]) {
+        delete merged[key];
+      }
+      warnings.push(
+        "namespace changed; previous host credentials were cleared because this save supplied no token",
+      );
+    }
+    const sessionCompatible =
+      input.session !== undefined ||
+      existingSession === null ||
+      input.namespace === undefined ||
+      input.namespace.length === 0 ||
+      isNamespaceScopedSession(existingSession, input.namespace);
+    if (namespaceChanged && !sessionCompatible) {
+      // Sessions and passcodes are namespace-scoped. Keeping a session from the
+      // previous namespace leaves the host wizard unable to satisfy its prefix
+      // check, so drop it unless this save supplies a replacement.
+      if (input.session === undefined) delete merged.TOKIMEKI_SESSION;
+      if (input.sessionToken === undefined) delete merged.TOKIMEKI_SESSION_TOKEN;
+      delete merged.TOKIMEKI_PASSCODE;
+      delete merged.TOKIMEKI_ATTACH_URL;
+      warnings.push(
+        "namespace changed; previous session, session token, passcode, and attach URL were cleared unless supplied in this save",
+      );
+    }
     const relayChanged =
       input.relayUrl !== undefined && existing.TOKIMEKI_RELAY_URL !== input.relayUrl;
     if (relayChanged) {
@@ -410,19 +513,93 @@ export function writeUserConfig(
     const credentialWrite =
       input.token !== undefined || input.sessionToken !== undefined || relayChanged;
     if (credentialWrite) {
-      applyLifecycle(
-        merged,
-        buildLifecycle({
-          expiresAt: input.expiresAt,
-          credentialKind: input.credentialKind,
-          savedAt: input.savedAt,
-          now: (options.now ?? Date.now)(),
-        }),
-      );
+      const lifecycleProvided =
+        input.expiresAt !== undefined ||
+        input.credentialKind !== undefined ||
+        input.savedAt !== undefined;
+      // A session-only save must not strip the lifecycle of a retained host
+      // token; that would make readConfigFile treat an expired token as live.
+      const lifecycle =
+        input.token !== undefined ||
+        relayChanged ||
+        (namespaceChanged && input.token === undefined) ||
+        lifecycleProvided
+          ? buildLifecycle({
+              expiresAt: input.expiresAt,
+              credentialKind: input.credentialKind,
+              savedAt: input.savedAt,
+              now: (options.now ?? Date.now)(),
+            })
+          : readStoredLifecycle(existing);
+      applyLifecycle(merged, lifecycle);
     }
     warnings.push(...atomicWriteJson(path, merged, platform));
     return { path, warnings };
   });
+}
+
+function mutateExistingUserConfig(
+  mutate: (record: Record<string, unknown>) => void,
+  options: PersistOptions,
+): WriteResult {
+  const platform = options.platform ?? process.platform;
+  const path = configPath(options);
+  const existing = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform);
+  if (existing === null) return { path, warnings: [] };
+  return withFileLock(path, () => {
+    const current = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform) ?? {};
+    mutate(current);
+    const warnings = atomicWriteJson(path, current, platform);
+    return { path, warnings };
+  });
+}
+
+/** Remove legacy host identity keys from config.json, keeping the relay. */
+export function clearLegacyHostIdentity(options: PersistOptions = {}): WriteResult {
+  return mutateExistingUserConfig((record) => {
+    for (const key of [
+      "TOKIMEKI_TOKEN",
+      "TOKIMEKI_MASTER_TOKEN",
+      "TOKIMEKI_NAMESPACE",
+      "TOKIMEKI_NAMESPACE_TOKEN",
+      "TOKIMEKI_NAMESPACE_TOKENS",
+    ]) {
+      delete record[key];
+    }
+    applyLifecycle(record, undefined);
+  }, options);
+}
+
+/** Clear session-bound fields after an active identity change. */
+export function clearSessionState(options: PersistOptions = {}): WriteResult {
+  return mutateExistingUserConfig((record) => {
+    for (const key of [
+      "TOKIMEKI_SESSION",
+      "TOKIMEKI_SESSION_TOKEN",
+      "TOKIMEKI_PASSCODE",
+      "TOKIMEKI_ATTACH_URL",
+    ]) {
+      delete record[key];
+    }
+  }, options);
+}
+
+/** Clear every credential tied to the previous relay. */
+export function clearRelayScopedSecrets(options: PersistOptions = {}): WriteResult {
+  return mutateExistingUserConfig((record) => {
+    for (const key of [
+      "TOKIMEKI_SESSION",
+      "TOKIMEKI_SESSION_TOKEN",
+      "TOKIMEKI_PASSCODE",
+      "TOKIMEKI_ATTACH_URL",
+      "TOKIMEKI_TUNNEL_SECRET",
+      "TOKIMEKI_COTURN_SECRET",
+      "TOKIMEKI_TURN_API_TOKEN",
+      "TOKIMEKI_TURN_CREDENTIAL",
+    ]) {
+      delete record[key];
+    }
+  }, options);
 }
 
 /** Read the full user config (callers treat it as the existing read layer). */
@@ -627,14 +804,27 @@ export function clearHistory(options: PersistOptions = {}): WriteResult {
 export function purgeUserConfig(options: PersistOptions = {}): WriteResult {
   const platform = options.platform ?? process.platform;
   const path = configPath(options);
-  const existing = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform);
-  if (existing === null) return { path, warnings: [] };
+  try {
+    lstatSync(path);
+  } catch (error) {
+    if (describeErrorCode(error) === "ENOENT") return { path, warnings: [] };
+    throw new ConfigError(`unable to read ${path}: ${describeErrorCode(error)}`);
+  }
   return withFileLock(path, () => {
-    const current = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform) ?? {};
+    const warnings: string[] = [];
+    let current: Record<string, unknown> = {};
+    try {
+      current = readJsonObject(path, CONFIG_FILE_MAX_BYTES, platform) ?? {};
+    } catch (error) {
+      // purge --yes must still remove secrets from a corrupt/insecure file.
+      warnings.push(
+        `${path} could not be parsed (${error instanceof Error ? error.message : "unknown error"}); replacing it with an empty config`,
+      );
+    }
     const merged: Record<string, unknown> = { ...current };
     for (const key of PURGEABLE_CONFIG_KEYS) delete merged[key];
     applyLifecycle(merged, undefined);
-    const warnings = atomicWriteJson(path, merged, platform);
+    warnings.push(...atomicWriteJson(path, merged, platform));
     return { path, warnings };
   });
 }
@@ -660,7 +850,15 @@ export function purgeHistory(options: PersistOptions = {}): HistoryPurgeResult {
   }
   const now = (options.now ?? Date.now)();
   return withFileLock(path, () => {
-    const existing = readHistory(options).entries;
+    let existing: readonly HistoryEntry[] = [];
+    const warnings: string[] = [];
+    try {
+      existing = readHistory(options).entries;
+    } catch (error) {
+      warnings.push(
+        `${path} could not be parsed (${error instanceof Error ? error.message : "unknown error"}); replacing it with an empty history`,
+      );
+    }
     let removedEntries = 0;
     let strippedTokens = 0;
     const kept: HistoryEntry[] = [];
@@ -680,6 +878,11 @@ export function purgeHistory(options: PersistOptions = {}): HistoryPurgeResult {
       kept.push(rest);
     }
     const written = writeHistoryEntriesLocked(kept, options);
-    return { ...written, removedEntries, strippedTokens };
+    return {
+      ...written,
+      warnings: [...warnings, ...written.warnings],
+      removedEntries,
+      strippedTokens,
+    };
   });
 }

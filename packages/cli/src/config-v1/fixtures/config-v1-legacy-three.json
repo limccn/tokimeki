@@ -1,0 +1,5 @@
+{
+  "TOKIMEKI_RELAY_URL": "wss://relay.tokiapi.app",
+  "TOKIMEKI_TOKEN": "test-host-token",
+  "TOKIMEKI_NAMESPACE": "yaya3"
+}

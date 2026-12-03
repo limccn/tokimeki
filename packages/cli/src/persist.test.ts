@@ -1,5 +1,6 @@
 import {
   chmodSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -269,6 +270,119 @@ describe("connection history", () => {
 });
 
 describe("config lifecycle", () => {
+  it("clears namespace-scoped session state when the namespace changes", () => {
+    const homeDir = tempHome();
+    const dir = join(homeDir, ".tokimeki");
+    mkdirSync(dir, { recursive: true });
+    const path = join(dir, "config.json");
+    writeFileSync(
+      path,
+      JSON.stringify({
+        TOKIMEKI_RELAY_URL: "wss://relay.example",
+        TOKIMEKI_NAMESPACE: "yaya3",
+        TOKIMEKI_SESSION: "yaya3.old",
+        TOKIMEKI_SESSION_TOKEN: "old-session-token",
+        TOKIMEKI_PASSCODE: "oldpasscode",
+        TOKIMEKI_ATTACH_URL: "https://tokiapi.app/#t-old",
+        TOKIMEKI_TUNNEL_SECRET: "keep-this-tunnel-secret",
+      }),
+      "utf8",
+    );
+    if (process.platform !== "win32") chmodSync(path, 0o600);
+
+    const result = writeUserConfig(
+      {
+        relayUrl: "wss://relay.example",
+        namespace: "abcdefgh",
+        token: "new-host-token",
+        credentialKind: "namespace-token",
+        clearHostCredentials: true,
+      },
+      { homeDir, platform: process.platform },
+    );
+    const saved = readUserConfigRaw({ homeDir }) as Record<string, unknown>;
+    expect(saved.TOKIMEKI_NAMESPACE).toBe("abcdefgh");
+    expect(saved.TOKIMEKI_TOKEN).toBe("new-host-token");
+    expect(saved.TOKIMEKI_SESSION).toBeUndefined();
+    expect(saved.TOKIMEKI_SESSION_TOKEN).toBeUndefined();
+    expect(saved.TOKIMEKI_PASSCODE).toBeUndefined();
+    expect(saved.TOKIMEKI_ATTACH_URL).toBeUndefined();
+    expect(saved.TOKIMEKI_TUNNEL_SECRET).toBe("keep-this-tunnel-secret");
+    expect(result.warnings.join(" ")).toContain("namespace changed");
+  });
+
+  it("clears legacy host tokens when an attach save changes namespace", () => {
+    const homeDir = tempHome();
+    writeUserConfig(
+      {
+        relayUrl: "wss://relay.example",
+        namespace: "vgym",
+        token: "legacy-vgym-token",
+        credentialKind: "namespace-token",
+      },
+      { homeDir },
+    );
+    writeUserConfig(
+      {
+        relayUrl: "wss://relay.example",
+        namespace: "team",
+        session: "team.laptop",
+        sessionToken: "opaque-session-token",
+      },
+      { homeDir },
+    );
+    const saved = readUserConfigRaw({ homeDir }) as Record<string, unknown>;
+    expect(saved.TOKIMEKI_NAMESPACE).toBe("team");
+    expect(saved.TOKIMEKI_TOKEN).toBeUndefined();
+    expect(saved.credentialKind).toBeUndefined();
+    expect(saved.TOKIMEKI_SESSION).toBe("team.laptop");
+  });
+
+  it("purges corrupt config and history files instead of staying blocked", () => {
+    const homeDir = tempHome();
+    const dir = join(homeDir, ".tokimeki");
+    mkdirSync(dir, { recursive: true });
+    const configFile = join(dir, "config.json");
+    const historyFile = join(dir, "history.json");
+    writeFileSync(configFile, "{broken", "utf8");
+    writeFileSync(historyFile, "{broken", "utf8");
+    if (process.platform !== "win32") {
+      chmodSync(configFile, 0o600);
+      chmodSync(historyFile, 0o600);
+    }
+    const config = purgeUserConfig({ homeDir, platform: process.platform });
+    expect(config.warnings.join(" ")).toContain("could not be parsed");
+    expect(readUserConfigRaw({ homeDir })).toEqual({});
+    const history = purgeHistory({ homeDir, platform: process.platform });
+    expect(history.warnings.join(" ")).toContain("could not be parsed");
+    expect(readHistory({ homeDir }).entries).toEqual([]);
+  });
+
+  it("keeps host-token lifecycle on a session-only save but clears it for a new token", () => {
+    const homeDir = tempHome();
+    writeUserConfig(
+      {
+        relayUrl: "wss://relay.example",
+        namespace: "abcde",
+        token: "host-token-1234",
+        credentialKind: "host-jwt",
+        expiresAt: 1_766_000_000,
+      },
+      { homeDir, now: () => 1_766_000_000_000 },
+    );
+    writeUserConfig({ sessionToken: "opaque-session-token" }, { homeDir });
+    const kept = readUserConfigRaw({ homeDir }) as Record<string, unknown>;
+    expect(kept.TOKIMEKI_TOKEN).toBe("host-token-1234");
+    expect(kept.credentialKind).toBe("host-jwt");
+    expect(kept.expiresAt).toBe("2025-12-17T19:33:20.000Z");
+
+    writeUserConfig({ token: "new-host-token" }, { homeDir });
+    const replaced = readUserConfigRaw({ homeDir }) as Record<string, unknown>;
+    expect(replaced.TOKIMEKI_TOKEN).toBe("new-host-token");
+    expect(replaced.credentialKind).toBeUndefined();
+    expect(replaced.expiresAt).toBeUndefined();
+  });
+
   it("writes expiry metadata and purge keeps the relay identity", () => {
     const homeDir = tempHome();
     writeUserConfig(

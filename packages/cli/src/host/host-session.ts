@@ -93,7 +93,7 @@ import {
   SendPacer,
   SMALL_OUTPUT_MAX_BYTES,
 } from "./send-pacing.js";
-import { printShareQr, type ShareQrResult } from "./share-qr.js";
+import { printShareOutput, type ShareArtifact, type ShareOutputResult } from "./share-output.js";
 
 export type HostCommandKind = "claude" | "pi" | "run" | "custom";
 
@@ -108,8 +108,8 @@ export interface HostSessionDeps {
   /** Daemon mode suppresses the startup banner and emits structured events. */
   readonly mode?: CliMode;
   readonly events?: CliEventWriter;
-  /** Hosted anonymous invite URL (capability secret, memory only). */
-  readonly hostedInviteUrl?: string;
+  /** TokiAPI share artifact (capability secret, memory only). */
+  readonly shareArtifact?: ShareArtifact;
   /** Test seam for the startup share-QR Enter gate. */
   readonly waitForShareQr?: (stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">;
   /** Invoked once the first relay welcome has been processed. */
@@ -250,7 +250,7 @@ class HostSession {
   readonly #clientId = `host-${randomUUID()}`;
   readonly #mode: CliMode;
   readonly #events: CliEventWriter | null;
-  readonly #hostedInviteUrl: string | null;
+  readonly #shareArtifact: ShareArtifact | null;
   readonly #waitForShareQr:
     | ((stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">)
     | undefined;
@@ -385,7 +385,7 @@ class HostSession {
     this.#env = deps.env ?? process.env;
     this.#mode = deps.mode ?? "interactive";
     this.#events = deps.events ?? null;
-    this.#hostedInviteUrl = deps.hostedInviteUrl ?? null;
+    this.#shareArtifact = deps.shareArtifact ?? null;
     this.#waitForShareQr = deps.waitForShareQr;
     this.#onWelcome = deps.onWelcome;
     this.#fixedSize = config.ptySize ?? config.windowSize;
@@ -431,6 +431,16 @@ class HostSession {
     this.#localSize = this.#startupSize;
     this.#latestSize = this.#startupSize;
 
+    // Share output must precede the PTY: the raw child (non-fixed-window
+    // hosts) would overwrite the QR, and Ctrl-C at the Enter gate must not
+    // leave an already-spawned child behind.
+    this.#writeSessionInfo();
+    const shareOutput = await this.#maybePrintShare();
+    if (shareOutput === "aborted") {
+      this.#cleanup();
+      return 1;
+    }
+
     try {
       this.#createPty();
     } catch (error) {
@@ -438,12 +448,6 @@ class HostSession {
       return 1;
     }
 
-    this.#writeSessionInfo();
-    const shareQr = await this.#maybePrintShareQr();
-    if (shareQr === "aborted") {
-      this.#cleanup();
-      return 1;
-    }
     this.#startViewport();
     this.#installLocalTerminal();
     this.#connectRelay();
@@ -467,13 +471,15 @@ class HostSession {
     }
   }
 
-  async #maybePrintShareQr(): Promise<ShareQrResult> {
-    return await printShareQr({
-      enabled: this.#config.qr,
+  async #maybePrintShare(): Promise<ShareOutputResult> {
+    return await printShareOutput({
       mode: this.#mode,
-      config: this.#config,
-      inviteUrl: this.#hostedInviteUrl,
-      passcodeRequired: this.#config.passcode !== null,
+      config: {
+        relayUrl: this.#config.relayUrl,
+        shareProvider: this.#config.shareProvider,
+        passcodeRequired: this.#config.passcode !== null,
+      },
+      artifact: this.#shareArtifact,
       stdin: this.#stdin,
       stderr: this.#stderr,
       ...(this.#waitForShareQr === undefined ? {} : { waitForEnter: this.#waitForShareQr }),
@@ -555,15 +561,15 @@ class HostSession {
       `viewers: ${this.#viewers.size}   listeners: ${this.#listeners.size}`,
       `transport: ${this.#transportLabel()}   relay: ${this.#relayState}`,
       `window: ${window.cols}x${window.rows} (${policy})`,
-      ...(this.#hostedInviteUrl === null ? [] : ["anonymous invite URL: available"]),
+      ...(this.#shareArtifact === null ? [] : ["share URL: available"]),
     ];
     const items = [
       { id: "status", label: "Refresh status" },
       { id: "show-token", label: "Show/hide session token" },
       { id: "copy-config", label: "Copy viewer config (OSC 52)" },
-      ...(this.#hostedInviteUrl === null
+      ...(this.#shareArtifact === null
         ? []
-        : [{ id: "copy-invite", label: "Copy anonymous invite URL (OSC 52)" }]),
+        : [{ id: "copy-invite", label: "Copy share web URL (OSC 52)" }]),
       ...(this.#config.logLevel === "debug" && this.#config.logViewRows > 0
         ? [{ id: "debug-log", label: "Debug log" }]
         : []),
@@ -789,7 +795,7 @@ class HostSession {
                 getModel: ({ revealToken }) => this.#menuModel(revealToken),
                 onAction: (action) => this.#handleMenuAction(action),
                 copyText: formatViewerConfigJson(this.#config),
-                ...(this.#hostedInviteUrl === null ? {} : { inviteUrl: this.#hostedInviteUrl }),
+                ...(this.#shareArtifact === null ? {} : { inviteUrl: this.#shareArtifact.webUrl }),
                 resize: this.#menuResizeState,
               },
             }),

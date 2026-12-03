@@ -5,6 +5,7 @@ import {
   getPublicConfig,
   normalizeProviderOrigin,
   requestAnonymousHost,
+  requestHostInvite,
   TokiApiError,
   validateProviderRelayUrl,
 } from "./tokiapi.js";
@@ -139,6 +140,8 @@ describe("TokiAPI anonymous host request", () => {
       namespace: "ab12",
       session: "ab12.calm-otter",
       inviteUrl: "https://tokiapi.app/#t-code123",
+      webUrl: null,
+      attachPageUrl: null,
       expiresAt: 1_800_000_000,
     });
   });
@@ -183,8 +186,26 @@ describe("TokiAPI anonymous host request", () => {
       namespace: "k3m7",
       session: "k3m7.calm-otter",
       inviteUrl: "https://tokiapi.app/#t-5rph2dgcuz7pa6qh",
+      webUrl: null,
+      attachPageUrl: null,
       expiresAt: Math.floor(Date.parse(expiresAt) / 1000),
     });
+  });
+
+  it("parses webUrl/attachPageUrl share artifacts", async () => {
+    const fetchImpl = mockFetch(
+      jsonResponse(200, {
+        ...grant,
+        webUrl: "https://tokiapi.app/#t-code123",
+        attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+      }),
+    );
+    await expect(requestAnonymousHost("https://tokiapi.app", { fetchImpl })).resolves.toMatchObject(
+      {
+        webUrl: "https://tokiapi.app/#t-code123",
+        attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+      },
+    );
   });
 
   it("sends only the passcodeRequired boolean when requested", async () => {
@@ -272,6 +293,96 @@ describe("TokiAPI anonymous host request", () => {
     await expect(requestAnonymousHost("https://tokiapi.app", { fetchImpl })).rejects.toMatchObject({
       kind: "schema",
     });
+  });
+});
+
+describe("TokiAPI Host JWT share invite", () => {
+  const grant = {
+    success: true,
+    webUrl: "https://tokiapi.app/#t-code123",
+    attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+    expiresAt: "2026-11-27T06:53:00.000Z",
+  };
+
+  it("posts the session with the Host JWT header and parses only artifacts", async () => {
+    const fetchMock = vi.fn(async (url: string, init: RequestInit) => {
+      expect(String(url)).toBe("https://tokiapi.app/api/tokimeki/host/invite");
+      expect(init.method).toBe("POST");
+      expect(init.headers).toMatchObject({ "X-Tokimeki-Token": "host-jwt-value" });
+      expect(JSON.parse(String(init.body))).toEqual({
+        session: "ab12.calm-otter",
+        mode: "viewer",
+        allowWeb: true,
+        passcodeRequired: true,
+      });
+      return jsonResponse(200, grant);
+    });
+    await expect(
+      requestHostInvite(
+        "https://tokiapi.app",
+        "host-jwt-value",
+        {
+          session: "ab12.calm-otter",
+          allowWeb: true,
+          passcodeRequired: true,
+        },
+        { fetchImpl: fetchMock as unknown as typeof fetch },
+      ),
+    ).resolves.toEqual({
+      webUrl: "https://tokiapi.app/#t-code123",
+      attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+      expiresAt: Math.floor(Date.parse("2026-11-27T06:53:00.000Z") / 1000),
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires webUrl and excludes token/code response fields", async () => {
+    const { webUrl: _webUrl, ...withoutWeb } = grant;
+    const fetchImpl = mockFetch(
+      jsonResponse(200, { ...withoutWeb, token: "session-jwt", code: "secret-code" }),
+    );
+    await expect(
+      requestHostInvite(
+        "https://tokiapi.app",
+        "host-jwt-value",
+        { session: "ab12.calm-otter" },
+        { fetchImpl },
+      ),
+    ).rejects.toMatchObject({ kind: "schema" });
+  });
+
+  it("rejects invalid sessions before contacting the provider", async () => {
+    const fetchImpl = mockFetch(jsonResponse(200, grant));
+    await expect(
+      requestHostInvite(
+        "https://tokiapi.app",
+        "host-jwt-value",
+        { session: "not a session" },
+        { fetchImpl },
+      ),
+    ).rejects.toMatchObject({ kind: "schema" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("maps auth and rate-limit failures without echoing the Host JWT", async () => {
+    for (const [status, kind] of [
+      [401, "schema"],
+      [403, "schema"],
+      [429, "rate_limited"],
+      [503, "unavailable"],
+    ] as const) {
+      const fetchImpl = mockFetch(
+        jsonResponse(status, { error: { message: "denied" } }, { "retry-after": "60" }),
+      );
+      await expect(
+        requestHostInvite(
+          "https://tokiapi.app",
+          "host-jwt-value",
+          { session: "ab12.calm-otter" },
+          { fetchImpl },
+        ),
+      ).rejects.toMatchObject({ kind, message: expect.not.stringContaining("host-jwt-value") });
+    }
   });
 });
 

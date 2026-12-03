@@ -149,11 +149,11 @@ describe("onboarding-site command generation", () => {
     expect(listener).toContain("tokimeki attach --listen");
   });
 
-  it("builds a v1 host config and viewer JSON without JWT/passcode fields", () => {
+  it("builds a version 1 host config and viewer JSON without JWT/passcode fields", () => {
     const envelope = buildHostConfigEnvelope(hostInput);
     const parsed = JSON.parse(envelope) as Record<string, unknown>;
     expect(parsed).toMatchObject({
-      v: 1,
+      version: 1,
       relayUrl: "wss://relay.example",
       token: hostInput.token,
       namespace: "abcde",

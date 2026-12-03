@@ -147,25 +147,9 @@ describe("loadHostConfig", () => {
       "amp",
     ]);
     expect(config.logViewRows).toBe(DEFAULT_LOG_VIEW_ROWS);
-    expect(config.qr).toBe(false);
+    expect(config.shareProvider).toBe("none");
     expect(config.inviteKey).toBe("f12");
     expect(config.claudeBg).toBe(false);
-  });
-
-  it("parses the opt-in share QR switch", () => {
-    const config = loadHostConfig({
-      env: { ...baseHostEnv(), TOKIMEKI_QR: "1" },
-      cwd: "/work/project",
-      hostname: "testhost",
-    });
-    expect(config.qr).toBe(true);
-    expect(() =>
-      loadHostConfig({
-        env: { ...baseHostEnv(), TOKIMEKI_QR: "maybe" },
-        cwd: "/work/project",
-        hostname: "testhost",
-      }),
-    ).toThrow(/TOKIMEKI_QR/);
   });
 
   it("generates a session token when none is provided and records it as a secret", () => {
@@ -843,10 +827,10 @@ describe("session passcode config", () => {
   });
 });
 
-describe("viewer config v2", () => {
-  it("accepts a v2 envelope", () => {
+describe("viewer config version 1", () => {
+  it("accepts a version 1 envelope and ignores unknown fields", () => {
     const envelope = JSON.stringify({
-      v: 2,
+      version: 1,
       relayUrl: "wss://relay.example",
       namespace: "abcde",
       session: "abcde.demo",
@@ -862,5 +846,21 @@ describe("viewer config v2", () => {
     expect(config.session).toBe("abcde.demo");
     expect(config.sessionToken).toBe("session-jwt");
     expect(config.passcode).toBeNull();
+  });
+
+  it("rejects v/v2 markers before 1.0", () => {
+    for (const marker of [{ v: 1 }, { v: 2 }, { version: 2 }]) {
+      expect(() =>
+        loadAttachConfig({
+          TOKIMEKI_CONFIG: JSON.stringify({
+            ...marker,
+            relayUrl: "wss://relay.example",
+            session: "abcde.demo",
+            sessionToken: "session-jwt",
+          }),
+          TOKIMEKI_SESSION_TOKEN: "session-jwt",
+        }),
+      ).toThrow(ConfigError);
+    }
   });
 });

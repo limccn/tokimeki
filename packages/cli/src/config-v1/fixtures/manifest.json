@@ -1,0 +1,122 @@
+{
+  "version": 1,
+  "fixtures": [
+    {
+      "path": "config-v1-valid.json",
+      "kind": "config",
+      "expect": "accept"
+    },
+    {
+      "path": "config-v1-no-version.json",
+      "kind": "config",
+      "expect": "accept",
+      "note": "version omitted = 1"
+    },
+    {
+      "path": "config-v1-v2-reject.json",
+      "kind": "config",
+      "expect": "reject",
+      "error": "version_must_be_1"
+    },
+    {
+      "path": "config-v1-legacy-three.json",
+      "kind": "config",
+      "expect": "accept_legacy"
+    },
+    {
+      "path": "credentials-valid.txt",
+      "kind": "credentials",
+      "expect": "accept",
+      "lines": 2
+    },
+    {
+      "path": "credentials-crlf.txt",
+      "kind": "credentials",
+      "expect": "accept",
+      "note": "CRLF normalized"
+    },
+    {
+      "path": "credentials-bad-columns.txt",
+      "kind": "credentials",
+      "expect": "reject",
+      "error": "column_count"
+    },
+    {
+      "path": "credentials-bad-namespace.txt",
+      "kind": "credentials",
+      "expect": "reject",
+      "error": "namespace_invalid"
+    },
+    {
+      "path": "credentials-bad-token-space.txt",
+      "kind": "credentials",
+      "expect": "reject",
+      "error": "token_whitespace"
+    },
+    {
+      "path": "credentials-duplicate-alias.txt",
+      "kind": "credentials",
+      "expect": "reject",
+      "error": "duplicate_alias"
+    },
+    {
+      "path": "credentials-duplicate-relay-namespace.txt",
+      "kind": "credentials",
+      "expect": "reject",
+      "error": "duplicate_relay_namespace"
+    },
+    {
+      "path": "relay-v1-active.json",
+      "kind": "relay",
+      "expect": "accept"
+    },
+    {
+      "path": "relay-v1-no-active.json",
+      "kind": "relay",
+      "expect": "accept_no_active"
+    },
+    {
+      "path": "relay-v1-bad-version.json",
+      "kind": "relay",
+      "expect": "recoverable",
+      "error": "version_must_be_1"
+    },
+    {
+      "path": "history-v1-valid.json",
+      "kind": "history",
+      "expect": "accept"
+    },
+    {
+      "path": "history-v1-jwt-token.json",
+      "kind": "history",
+      "expect": "reject_write",
+      "error": "session_jwt_not_persisted"
+    },
+    {
+      "path": "envelope-host-v1.json",
+      "kind": "host_envelope",
+      "expect": "accept"
+    },
+    {
+      "path": "envelope-host-v2-reject.json",
+      "kind": "host_envelope",
+      "expect": "reject",
+      "error": "v_not_allowed"
+    },
+    {
+      "path": "envelope-viewer-v1.json",
+      "kind": "viewer_envelope",
+      "expect": "accept"
+    },
+    {
+      "path": "anon-host-share-v1.json",
+      "kind": "share_response",
+      "expect": "accept"
+    },
+    {
+      "path": "host-invite-share-v1.json",
+      "kind": "share_response",
+      "expect": "accept"
+    }
+  ]
+}

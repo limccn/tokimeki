@@ -10,7 +10,7 @@ describe("parseConfigEnvelope", () => {
   it("maps known JSON fields to TOKIMEKI_* variables", () => {
     const env = parseConfigEnvelope(
       configJson({
-        v: 1,
+        version: 1,
         relayUrl: "wss://relay.example",
         session: "demo",
         sessionToken: "token-1234",
@@ -56,11 +56,14 @@ describe("parseConfigEnvelope", () => {
     }
   });
 
-  it("rejects invalid JSON, non-objects, and unsupported versions", () => {
+  it("rejects invalid JSON, non-objects, and unsupported version markers", () => {
     expect(() => parseConfigEnvelope("{not json")).toThrow(ConfigEnvelopeError);
     expect(() => parseConfigEnvelope("[]")).toThrow(ConfigEnvelopeError);
-    expect(() => parseConfigEnvelope(configJson({ v: 3 }))).toThrow(ConfigEnvelopeError);
-    expect(parseConfigEnvelope(configJson({ v: 2 }))).toEqual({});
+    expect(() => parseConfigEnvelope(configJson({ v: 1 }))).toThrow(/version/);
+    expect(() => parseConfigEnvelope(configJson({ v: 2 }))).toThrow(/version/);
+    expect(() => parseConfigEnvelope(configJson({ version: 2 }))).toThrow(/version/);
+    expect(parseConfigEnvelope(configJson({ version: 1 }))).toEqual({});
+    expect(parseConfigEnvelope(configJson({}))).toEqual({});
   });
 });
 
@@ -69,7 +72,7 @@ describe("TOKIMEKI_CONFIG integration", () => {
     const config = loadHostConfig({
       env: {
         TOKIMEKI_CONFIG: configJson({
-          v: 1,
+          version: 1,
           relayUrl: "https://relay.example",
           session: "demo",
           sessionToken: "session-token-1234",
@@ -109,7 +112,7 @@ describe("TOKIMEKI_CONFIG integration", () => {
   it("loads an attach config from the invite JSON", () => {
     const config = loadAttachConfig({
       TOKIMEKI_CONFIG: configJson({
-        v: 1,
+        version: 1,
         relayUrl: "wss://relay.example",
         session: "demo",
         sessionToken: "session-token-1234",
@@ -125,7 +128,7 @@ describe("TOKIMEKI_CONFIG integration", () => {
     const config = loadHostConfig({
       env: {
         TOKIMEKI_CONFIG: configJson({
-          v: 1,
+          version: 1,
           relayUrl: "https://relay.example",
           session: "team-a.demo",
           sessionToken: "session-token-1234",
@@ -146,7 +149,7 @@ describe("TOKIMEKI_CONFIG integration", () => {
       loadHostConfig({
         env: {
           TOKIMEKI_CONFIG: configJson({
-            v: 1,
+            version: 1,
             relayUrl: "https://relay.example",
             session: "team-a.demo",
             sessionToken: "session-token-1234",

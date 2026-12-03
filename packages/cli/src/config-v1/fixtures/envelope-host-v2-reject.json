@@ -1,0 +1,8 @@
+{
+  "v": 2,
+  "relayUrl": "wss://relay.tokiapi.app",
+  "token": "test-host-token",
+  "namespace": "yaya3",
+  "session": "yaya3.laptop",
+  "sessionToken": "test-session-token"
+}

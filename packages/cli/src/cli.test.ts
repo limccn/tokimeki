@@ -103,21 +103,22 @@ describe("tokimeki CLI wiring", () => {
     const code = await main(["node", "tokimeki", "--help"], deps);
     expect(code).toBe(0);
     expect(stdout()).toContain("Usage: tokimeki");
-    for (const command of ["host", "attach", "login", "doctor", "acp", "history"]) {
+    for (const command of ["host", "attach", "login", "relay", "doctor", "acp", "history"]) {
       expect(stdout()).toContain(command);
     }
     for (const text of [
-      "--qr",
-      "--show-qr",
       "--passcode <value>",
       "tokimeki-event: ",
       "Exit codes: 0 success, 1 runtime/connection, 2 configuration/usage",
       "TOKIMEKI_RELAY_URL",
       "Precedence: explicit env",
       "tokimeki login",
+      "~/.tokimeki/credentials",
     ]) {
       expect(stdout()).toContain(text);
     }
+    expect(stdout()).not.toContain("--qr");
+    expect(stdout()).not.toContain("TOKIMEKI_QR");
   });
 
   it("prints help with a broken config file and no network", async () => {

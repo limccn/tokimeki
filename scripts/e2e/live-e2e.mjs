@@ -314,7 +314,7 @@ function configHostEnv() {
   env.TOKIMEKI_SESSION = session;
   env.TOKIMEKI_LOG_LEVEL = "debug";
   env.TOKIMEKI_CONFIG = JSON.stringify({
-    v: 1,
+    version: 1,
     relayUrl,
     session: "json-session-should-lose",
     sessionToken,

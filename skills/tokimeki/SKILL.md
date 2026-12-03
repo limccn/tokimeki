@@ -104,9 +104,11 @@ or `docs/deploy-cloudflare.md`) and configures
 `TOKIMEKI_NAMESPACE_TOKENS` (or the single-owner fallback) on it.
 
 Recommended local credential: `TOKIMEKI_TOKEN` + `TOKIMEKI_NAMESPACE`.
-`tokimeki login` is the preferred way to persist a host token
-(`~/.tokimeki/config.json`, 0600); `TOKIMEKI_MASTER_TOKEN` is a deprecated
-compatibility alias and `login` rejects it. The assistant **only guides**:
+`tokimeki login` is the preferred way to persist a host token. On tokimeki >=
+0.1.12 it writes `~/.tokimeki/credentials` (0600) and `relay.json`; on 0.1.11
+and older it wrote `~/.tokimeki/config.json`. `TOKIMEKI_MASTER_TOKEN` is a
+deprecated compatibility alias and `login` rejects it. The assistant **only
+guides**:
 never run `wrangler`, never ask for Cloudflare credentials, never create
 tokens, and never ask the user to paste a token into chat.
 
@@ -150,14 +152,23 @@ tokimeki host             # same as tokimeki claude (newer CLI)
 tokimeki host claude
 tokimeki host -- bash     # explicit run separator
 tokimeki login            # save a host token from env or a hidden prompt
+tokimeki relay list       # saved credentials (never prints tokens)
+tokimeki relay use <alias-or-namespace>
 ```
 
 `tokimeki host` dispatches by its first argument: no args = claude,
 claude/pi/built-in ACP/`TOKIMEKI_WINDOW_TUI` entries host directly, unknown
 commands and `-- <cmd>` use run semantics. Global flags (`--daemon`,
-`--interactive`, `--config`, `--qr`/`--show-qr`, `--passcode`) must precede
-`host`. Confirm the installed CLI supports the command with
-`tokimeki --version` / `tokimeki --help`.
+`--interactive`, `--config`, `--passcode`) must precede `host`. Confirm the
+installed CLI supports the command with `tokimeki --version` /
+`tokimeki --help`.
+
+On tokimeki >= 0.1.12, `tokimeki login` writes one line to
+`~/.tokimeki/credentials` and marks it active in `~/.tokimeki/relay.json`.
+`tokimeki relay list|current|use|refresh|remove|import|purge` manages those
+files. On 0.1.11 and older, login wrote relay/token/namespace into
+`~/.tokimeki/config.json`; do not hand-edit either form, and never print the
+token.
 
 Confirm with the user before starting a host. The host shares a live PTY: any
 viewer with the session token can type into it. State this plainly.
@@ -172,20 +183,48 @@ Wrong passcodes or opaque tokens can trigger lockouts; do not retry in a loop.
 The passcode is not included in the viewer config, invite URL, or QR; share it
 separately.
 
-### Share QR
+### Share output (default on a TTY)
 
-`--qr` / `--show-qr` (or `TOKIMEKI_QR=1`) before a host command prints a
-terminal QR of the invite URL (or viewer config JSON) to **stderr**, then waits
-for Enter before the viewport starts. It is opt-in because the QR is a
-capability secret; do not paste it into chat or logs.
+On tokimeki >= 0.1.12, every interactive TTY host shares by default: after
+onboarding and before the viewport it prints the share web URL, attach page
+URL, and a terminal QR to **stderr**, then waits for Enter. There is no
+`--qr`/`--show-qr` flag and no `TOKIMEKI_QR` switch; do not pass them.
 
-- QR pixels require an interactive TTY; daemon/non-TTY never prints them.
-- When an invite URL exists, a plain `[tokimeki] share URL: <url>` stderr line
-  is printed before the QR and also when the QR is skipped for non-TTY. This is
-  the only harness share channel; stdout, daemon events, and files are
-  unchanged.
+- `shareProvider=tokiapi` credentials call `POST /api/tokimeki/host/invite`;
+  anonymous onboarding gets `webUrl`/`attachPageUrl` from `anon-host`.
+  Static/self-hosted tokens make no TokiAPI call and instead print the relay
+  onboarding-site URL.
+- QR pixels and URLs require an interactive TTY. Daemon/non-TTY hosts print no
+  share URL/QR and create no TokiAPI invite.
+- The QR/share URL is a capability secret; never paste it into chat, logs, or a
+  ticket. Share it only with the intended viewer, on a channel the user chose.
 - The passcode is never embedded. Share it separately.
-- There is no F12 QR page and no standalone `tokimeki share` command.
+- There is no F12 QR page and no standalone `tokimeki share` command. F12 can
+  copy the share web URL when one exists.
+- Tokimeki 0.1.11 used opt-in `--qr`/`--show-qr` with a stderr
+  `[tokimeki] share URL:` line; 0.1.10 and older have no share switch. Do not
+  assume that line exists on 0.1.12.
+
+### Daemon hosts, tmux, and the real viewer path
+
+- `tokimeki attach <share-url>` or `tokimeki attach` with
+  `TOKIMEKI_SESSION` + `TOKIMEKI_SESSION_TOKEN` is the remote viewer path. This
+  is what a second machine or a harness should run. A terminal QR is only a
+  way to hand that URL to a phone; it is not a viewer by itself.
+- Daemon/non-TTY hosts do not print the share URL, QR, viewer config, or a
+  generated session token (stdout is terminal bytes). If an attach-capable
+  token is needed, the operator must supply `TOKIMEKI_SESSION_TOKEN` explicitly
+  and transfer it out of band. Do not scrape stdout for a generated token.
+- Running the host inside `tmux`, `screen`, or `nohup` keeps the PTY alive
+  locally, but `tmux attach` only shows the local pane on the host machine. It
+  is not a remote viewer and it bypasses tokimeki auth. Use `tokimeki attach`
+  from the remote machine.
+- A daemon inside tmux has no TTY, so it prints no share output. Start the host
+  interactively in tmux if a human needs to see the QR, or configure an
+  explicit session token for headless attach. tmux is optional; none of this
+  changes the CLI behavior.
+- tmux is not assumed on Windows. Do not claim a Windows tmux path; use the
+  native terminal or a separate attach process.
 
 ### Host controls (version-gated)
 
@@ -231,8 +270,10 @@ On tokimeki >= 0.1.11, saved config/history may carry
 `expiresAt`/`credentialKind`/`savedAt`. An expired saved credential is ignored
 with a warning and never printed; do not re-enable it by hand.
 
-- `tokimeki config purge --yes` removes saved credentials and lifecycle fields
-  but keeps the relay URL, namespace, and session.
+- On tokimeki >= 0.1.12, `tokimeki config purge --yes` also purges
+  `~/.tokimeki/credentials` and `~/.tokimeki/relay.json`; it removes the saved
+  host identity, lifecycle fields, and active-session state. It is destructive:
+  the user must log in again.
 - `tokimeki history purge --yes` drops expired history entries, strips saved
   session tokens, and clears their lifecycle metadata.
 - Both require `--yes`; without it the CLI exits 2 and changes nothing. Ask the
@@ -241,10 +282,12 @@ with a warning and never printed; do not re-enable it by hand.
 ## Daemon and help
 
 - Daemon mode (`--daemon` / non-TTY) never prompts, never creates an anonymous
-  host, and requires a complete relay + host credential (or attach config).
+  host or TokiAPI share invite, and requires a complete relay + host credential
+  (or attach config).
 - Daemon events are one-line JSON on stderr prefixed `tokimeki-event: `
   (schema `v:1`); stdout stays terminal bytes (or the doctor report). Do not
-  merge stdout and stderr when parsing.
+  merge stdout and stderr when parsing. Daemon events never contain share URLs,
+  QR data, tokens, or passcodes.
 - Exit codes: `0` success, `1` runtime/connection, `2` configuration/usage.
 - `tokimeki --help` is the authoritative command/flag/env contract; check it
   before assuming a newer command or switch exists. `tokimeki host --help`,

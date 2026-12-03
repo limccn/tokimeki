@@ -25,13 +25,14 @@ uses `node-pty` and `node-datachannel` native modules.
 | `tokimeki codex\|gemini\|cursor\|aider\|opencode\|goose\|amp [args...]` | Host a catalog ACP command (v1.4; allow-listed by default) |
 | `tokimeki run -- <cmd...>` | Host any command in a PTY (`--` protects flags) |
 | `tokimeki host [command] [args...]` | Host by first argument; no args = claude, unknown/`--` = run |
-| `tokimeki login` | Authenticate a host token and save it to `~/.tokimeki/config.json` |
+| `tokimeki login` | Authenticate a host token and save one `~/.tokimeki/credentials` line |
+| `tokimeki relay <subcommand>` | Manage saved relays: `list`, `current`, `use`, `refresh`, `remove`, `import`, `purge` |
 | `tokimeki attach [share-url]` | Attach to a hosted session (shared control) |
 | `tokimeki attach --listen` | Attach as a read-only snapshot-only listener (v1.1) |
 | `tokimeki doctor` | Check config, PTY support, and relay reachability |
 | `tokimeki acp list [--detect]` | List the ACP catalog; `--detect` scans PATH read-only |
 | `tokimeki history [list\|remove <session>\|clear\|purge --yes]` | Inspect, clear, or drop expired history entries and saved session tokens |
-| `tokimeki config purge --yes` | Remove saved credentials from config.json; keep relay, namespace, and session |
+| `tokimeki config purge --yes` | Purge config.json, credentials, relay metadata, and saved session state |
 
 Global flags must appear before the command:
 
@@ -39,14 +40,12 @@ Global flags must appear before the command:
 tokimeki --interactive claude     # force interactive onboarding (TTY required)
 tokimeki --daemon attach          # force daemon/harness mode (no prompts)
 tokimeki --config tokimeki-config.json claude
-tokimeki --qr host claude         # share QR + stderr share URL line
-tokimeki --show-qr claude         # alias
 tokimeki --passcode <value> attach
 ```
 
-`--qr`/`--show-qr` are host-only. `--passcode` is host+attach. Both must
-precede the command. The passcode flag is visible in shell history, `ps`, and
-CI logs; prefer `TOKIMEKI_PASSCODE` and never print the value.
+`--passcode` applies to host and attach and must precede the command. The
+passcode flag is visible in shell history, `ps`, and CI logs; prefer
+`TOKIMEKI_PASSCODE` and never print the value.
 
 `claude`/`pi` arguments are passed through. `tokimeki claude --help` runs the
 local `claude --help` without requiring relay configuration. Flags after a
@@ -54,40 +53,44 @@ hosted `claude`/`pi`/`host <cmd>` command belong to that TUI;
 `tokimeki --config f claude` reads the file, while
 `tokimeki claude --config f` passes it through.
 
-## Zero-config host, login, and host dispatch (0.1.11)
+## Zero-config host, login, and host dispatch (0.1.12)
 
 - Interactive `tokimeki claude` / `tokimeki host` with no host credential and
-  the default hosted relay offers an anonymous TokiAPI session (default Yes),
-  calls `anon-host`, and prints the invite URL once. Decline prints
-  `tokimeki login`/env/self-host guidance instead. A custom relay without a
-  credential stops with self-host guidance.
-- Daemon mode never offers anonymous hosting and never prompts; incomplete
-  config exits 2 with a hint to set `TOKIMEKI_TOKEN`/`TOKIMEKI_MASTER_TOKEN` or
-  run `tokimeki login` interactively.
+  the default hosted relay offers an anonymous TokiAPI session (default Yes)
+  and calls `anon-host`. The share URL/QR is shown after onboarding, before the
+  viewport. Decline prints `tokimeki login`/env/self-host guidance instead. A
+  custom relay without a credential stops with self-host guidance.
+- Daemon mode never offers anonymous hosting, never prompts, and never creates
+  a TokiAPI invite; incomplete config exits 2 with a hint to set
+  `TOKIMEKI_TOKEN`/`TOKIMEKI_MASTER_TOKEN` or run `tokimeki login`
+  interactively.
 - `tokimeki login` accepts `TOKIMEKI_TOKEN` (Host JWT or namespace token) from
   the explicit process environment or a hidden prompt, validates it with
-  `/auth/whoami`, and writes relay/token/namespace + `credentialKind` through
-  the safe config writer. It rejects `TOKIMEKI_MASTER_TOKEN` and never writes a
-  session token or parses JWT expiry. A token already saved in config.json is
-  not reused silently; run login to re-authenticate.
+  `/auth/whoami`, writes one line to `~/.tokimeki/credentials`, and sets it
+  active in `~/.tokimeki/relay.json`. It rejects `TOKIMEKI_MASTER_TOKEN` and
+  never writes a session token or parses JWT expiry. A token already saved in
+  config.json is not reused silently; run login to re-authenticate.
 - `tokimeki host` dispatch: no args = claude; `claude`/`pi`/built-in ACP/
   `TOKIMEKI_WINDOW_TUI` entries host directly; `run -- <cmd>` and unknown/`--`
   use run semantics. Leading flags after `host` are a usage error; put global
-  flags first (`tokimeki --qr host claude`).
+  flags first (`tokimeki --daemon host claude`).
 - `tokimeki --help` is the agent/harness contract: stdout vs stderr, daemon
   events (`tokimeki-event: ` JSON v1), exit codes 0/1/2, config precedence, and
-  examples. `tokimeki host --help`, `attach --help`, and `login --help` cover
-  the per-command forms.
+  examples. `tokimeki host --help`, `attach --help`, `login --help`, and
+  `relay --help` cover the per-command forms.
 
-### Share QR and passcode
+### Share output and passcode
 
-- `--qr`/`--show-qr` (or `TOKIMEKI_QR=1`) is opt-in. It prints a compact
-  Unicode QR of the invite URL (or viewer config JSON) to **stderr**, then
-  waits for Enter before the alternate-screen viewport. QR pixels require an
-  interactive TTY; daemon/non-TTY prints no QR pixels.
-- When an invite URL exists, `[tokimeki] share URL: <url>` is printed to
-  stderr before the QR and also when the QR is skipped, so an interactive PTY
-  harness can capture it. stdout, daemon events, and share files are unchanged.
+- Interactive TTY hosts share by default; there is no QR switch. When a
+  TokiAPI share artifact exists, the CLI prints the web URL, attach page URL,
+  and a compact Unicode QR to **stderr**, then waits for Enter before the
+  alternate-screen viewport.
+- Non-TTY/daemon hosts print no share URL or QR and do not create a TokiAPI
+  invite. stdout, daemon events, and files never receive share artifacts.
+- `shareProvider=tokiapi` credentials call `POST /api/tokimeki/host/invite`;
+  anonymous onboarding gets the artifact from `anon-host`. This requires a Host
+  JWT; static/self-hosted tokens (`shareProvider=none`) make no TokiAPI call
+  and print the relay onboarding-site URL instead.
 - The QR/share URL is a capability secret; do not paste it into chat/logs. The
   passcode is never embedded; share it separately.
 - Host and attach accept `--passcode <value>`/`TOKIMEKI_PASSCODE`; attach's
@@ -113,7 +116,7 @@ hosted `claude`/`pi`/`host <cmd>` command belong to that TUI;
 ## Onboarding shortcuts (v1.4, CLI >= 0.1.5)
 
 - `tokimeki --config <tokimeki-config.json> claude` hosts directly from a
-  TokiAPI-downloaded v1/v2 envelope. `TOKIMEKI_CONFIG_FILE` is the equivalent
+  TokiAPI-downloaded version 1 envelope. `TOKIMEKI_CONFIG_FILE` is the equivalent
   env input for harnesses; `--config` wins with a warning. The file must be a
   regular, non-symlink file, ≤64 KiB, and 0600 on POSIX when it contains
   secrets. `--config` is host-only (claude/pi/run/ACP).
@@ -219,7 +222,7 @@ hosted program ends the session.
 environment placeholders do not erase config values.
 
 ```powershell
-$env:TOKIMEKI_CONFIG='{"v":1,"relayUrl":"wss://relay.example.com","session":"demo","sessionToken":"...","window":{"cols":120,"rows":40}}'
+$env:TOKIMEKI_CONFIG='{"version":1,"relayUrl":"wss://relay.example.com","session":"demo","sessionToken":"...","window":{"cols":120,"rows":40}}'
 tokimeki attach
 ```
 
@@ -380,7 +383,7 @@ Useful host variables:
 | `TOKIMEKI_SESSION` | `<namespace>.<hostname>-<cwd>` or sanitized hostname+cwd | Session name (ASCII/`._-`, <=64 chars); token mode auto-prefixes `<namespace>.` |
 | `TOKIMEKI_SESSION_TOKEN` | generated | Per-session viewer token; generated value is printed once. Viewers may also receive a TokiAPI Session JWT (opaque to the CLI) |
 | `TOKIMEKI_PASSCODE` | — | Optional per-session passcode for host and attach (6..128 visible ASCII chars; letters/digits/`. _ ~ @ # * + = : -`). Host sends only a PBKDF2 verifier; viewers send `X-Tokimeki-Passcode`. Prefer this over `--passcode`. Not the TokiAPI session token (6–8 digits) |
-| `TOKIMEKI_QR` | off | Opt-in startup share QR (host only); `--qr`/`--show-qr` map to `1`. Prints to stderr and waits for Enter; no stdout/event/file channel |
+| `TOKIMEKI_CREDENTIAL` | — | Select a stored credential by alias, or by namespace when no alias exists (`~/.tokimeki/credentials`) |
 | `TOKIMEKI_P2P` | `auto` | `off` forces the Worker relay |
 | `TOKIMEKI_ICE_TRANSPORT_POLICY` | `all` | `relay` restricts ICE to TURN (test/forced TURN) |
 | `TOKIMEKI_RESIZE_POLICY` | `latest` | `latest`, `min`, or `pinned`; ignored when the fixed TUI window is active |
@@ -424,7 +427,7 @@ need the relay master token. The viewer enters the alternate screen, applies
 the current snapshot, and forwards keyboard input.
 
 Interactive first-time attach (v1.4, CLI >= 0.1.5) runs doctor first, then the
-attach wizard: paste a TokiAPI invite URL/code, paste a v1/v2 viewer config
+attach wizard: paste a TokiAPI invite URL/code, paste a version 1 viewer config
 JSON, restore a saved history entry, or enter relay/session/token manually.
 The connection test reuses the real attach connection; a pre-ready failure
 returns to the wizard without leaving raw mode/alternate screen behind. Hosted

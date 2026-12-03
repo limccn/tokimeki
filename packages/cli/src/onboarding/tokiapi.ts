@@ -61,7 +61,26 @@ export interface AnonymousHostGrant {
   readonly token: string;
   readonly namespace: string;
   readonly session: string;
+  /** Legacy single share URL; kept for pre-0.1.12 TokiAPI releases. */
   readonly inviteUrl: string | null;
+  /** Share web-viewer URL (terminal QR payload). */
+  readonly webUrl: string | null;
+  /** Attach page that renders/downloads the QR client-side. */
+  readonly attachPageUrl: string | null;
+  readonly expiresAt: number | null;
+}
+
+export interface HostInviteRequestOptions {
+  readonly session: string;
+  readonly mode?: "viewer" | "listener";
+  readonly ttlSeconds?: number;
+  readonly allowWeb?: boolean;
+  readonly passcodeRequired?: boolean;
+}
+
+export interface HostInviteGrant {
+  readonly webUrl: string;
+  readonly attachPageUrl: string | null;
   readonly expiresAt: number | null;
 }
 
@@ -295,6 +314,40 @@ function optionalString(record: Record<string, unknown>, name: string, max = 819
   return value;
 }
 
+/**
+ * Provider-supplied capability URL. https only (loopback http for local
+ * development); never userinfo, control characters, or non-http schemes.
+ */
+function providerUrl(record: Record<string, unknown>, name: string, required: true): string;
+function providerUrl(record: Record<string, unknown>, name: string, required: false): string | null;
+function providerUrl(
+  record: Record<string, unknown>,
+  name: string,
+  required: boolean,
+): string | null {
+  const value = optionalString(record, name, 2048);
+  if (value === null) {
+    if (required) {
+      throw new TokiApiError("schema", `TokiAPI response field ${name} is missing`);
+    }
+    return null;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(value);
+  } catch {
+    throw new TokiApiError("schema", `TokiAPI response field ${name} is not a valid URL`);
+  }
+  const loopback = isLoopbackHostname(parsed.hostname);
+  if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+    throw new TokiApiError("schema", `TokiAPI response field ${name} must use https`);
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new TokiApiError("schema", `TokiAPI response field ${name} must not contain credentials`);
+  }
+  return value;
+}
+
 /** `Date.toISOString()` and the same instant with a numeric offset. */
 const ISO_8601_TIMESTAMP =
   /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
@@ -386,15 +439,60 @@ export async function requestAnonymousHost(
   if (!isValidSessionId(session) || !isNamespaceScopedSession(session, namespace)) {
     throw new TokiApiError("schema", "TokiAPI response session is invalid");
   }
-  const inviteUrl = optionalString(result.body, "inviteUrl", 2048);
-  if (inviteUrl !== null && !/^https:\/\//i.test(inviteUrl)) {
-    throw new TokiApiError("schema", "TokiAPI response inviteUrl must be https");
-  }
   return {
     token,
     namespace,
     session,
-    inviteUrl,
+    inviteUrl: providerUrl(result.body, "inviteUrl", false),
+    webUrl: providerUrl(result.body, "webUrl", false),
+    attachPageUrl: providerUrl(result.body, "attachPageUrl", false),
+    expiresAt: optionalEpoch(result.body, "expiresAt"),
+  };
+}
+
+/**
+ * Host JWT share invite (`POST /api/tokimeki/host/invite`).
+ *
+ * The Host JWT travels in `X-Tokimeki-Token`; the response contains only
+ * capability URLs and an expiry. The invite code never appears in a server
+ * path, query, or a token field.
+ */
+export async function requestHostInvite(
+  providerOrigin: string,
+  hostToken: string,
+  options: HostInviteRequestOptions,
+  deps: TokiApiDeps = {},
+): Promise<HostInviteGrant> {
+  if (!isValidSessionId(options.session)) {
+    throw new TokiApiError("schema", "the share session id is invalid");
+  }
+  const origin = normalizeProviderOrigin(providerOrigin);
+  const result = await requestJson(
+    `${origin}/api/tokimeki/host/invite`,
+    {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "X-Tokimeki-Token": hostToken,
+      },
+      body: JSON.stringify({
+        session: options.session,
+        mode: options.mode ?? "viewer",
+        ...(options.ttlSeconds === undefined ? {} : { ttlSeconds: options.ttlSeconds }),
+        ...(options.allowWeb === undefined ? {} : { allowWeb: options.allowWeb }),
+        ...(options.passcodeRequired === undefined
+          ? {}
+          : { passcodeRequired: options.passcodeRequired }),
+      }),
+    },
+    deps,
+  );
+  if (result.status !== 200 || result.body === null) {
+    throw mapHttpError(result.status, result.body, result.retryAfter, "host invite");
+  }
+  return {
+    webUrl: providerUrl(result.body, "webUrl", true),
+    attachPageUrl: providerUrl(result.body, "attachPageUrl", false),
     expiresAt: optionalEpoch(result.body, "expiresAt"),
   };
 }

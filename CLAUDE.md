@@ -18,10 +18,10 @@ machine. Data can travel over:
 The relay also carries control/signaling, auth, snapshots, ACKs and flow
 control. It is self-hostable on Cloudflare Workers + Durable Objects.
 
-## Release identity (0.1.11)
+## Release identity (0.1.12)
 
-- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.11`.
-- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.11`; the CLI
+- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.12`.
+- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.12`; the CLI
   depends on it. Publish protocol **before** the CLI.
 - Relay package `@limccn/tokimeki-relay` is private; deploy with Wrangler, not npm.
 - License: Apache-2.0 (`LICENSE`, `NOTICE`).
@@ -159,24 +159,30 @@ assets/              README icon
 - `cli.ts` wires `claude`, `pi`, `run -- <cmd>`, `host` (first-argument
   dispatcher: no args = claude, unknown/`--` = run), the 9-command ACP
   allow-list (`acp list [--detect]`), `login` (host token only; whoami +
-  config.json), `attach` (`--listen`; optional share URL/`TOKIMEKI_ATTACH_URL`),
-  `doctor`, and `history`/`config purge`; top-level
-  `--interactive`/`--daemon`/`--config`/`--qr`/`--show-qr`/`--passcode` flags
-  are consumed before the command. Runtime config comes from env
-  (`.env.example` is the reference) merged with
-  `--config`/`TOKIMEKI_CONFIG_FILE` > `TOKIMEKI_CONFIG` > config.json >
-  defaults (`config-file.ts`; host credentials are selected per source layer).
+  credentials/relay.json), `relay list|current|use|refresh|remove|import|purge`,
+  `attach` (`--listen`; optional share URL/`TOKIMEKI_ATTACH_URL`), `doctor`,
+  and `history`/`config purge`; top-level
+  `--interactive`/`--daemon`/`--config`/`--passcode` flags are consumed before
+  the command. Runtime config comes from env (`.env.example` is the reference)
+  merged with `--config`/`TOKIMEKI_CONFIG_FILE` > `TOKIMEKI_CONFIG` >
+  `~/.tokimeki/credentials` (selected by `TOKIMEKI_CREDENTIAL`/`relay.json`) >
+  `config.json` > defaults (`config-file.ts`, `config-v1/`; host credentials
+  are selected per source layer).
 - Anonymous-first host: interactive `tokimeki claude`/`host` with no credential
-  and the default hosted relay confirms a default-yes anonymous TokiAPI session,
-  calls `anon-host`, and prints the invite URL once. Daemon mode never offers
-  it. `--passcode <value>` (host+attach) is an explicit argv exception; prefer
-  `TOKIMEKI_PASSCODE`. `--qr`/`--show-qr` (or `TOKIMEKI_QR=1`) prints the share
-  QR to stderr before the viewport, waits for Enter, and prints
-  `[tokimeki] share URL: <url>` when an invite exists (even non-TTY); no
-  stdout/event/file share channel. `login` never writes a session token.
-  Daemon mode emits `tokimeki-event: ` JSON on stderr (ready/status/error/
-  report); stdout stays terminal bytes or the doctor report. See
-  `cli-mode.ts`, `events.ts`, `doctor-gate.ts`, and `onboarding/`. Host auth accepts `TOKIMEKI_TOKEN` (opaque Host JWT
+  and the default hosted relay confirms a default-yes anonymous TokiAPI session
+  and calls `anon-host`. Daemon mode never offers it. `--passcode <value>`
+  (host+attach) is an explicit argv exception; prefer `TOKIMEKI_PASSCODE`.
+  Interactive TTY hosts share by default: after onboarding, `share-output.ts`
+  prints the share web URL, attach page URL, and terminal QR on stderr, then
+  waits for Enter. TokiAPI-backed credentials call
+  `POST /api/tokimeki/host/invite` in `cli.ts`; static/self-hosted credentials
+  print the relay onboarding-site URL. There is no `--qr`/`--show-qr` or
+  `TOKIMEKI_QR`. Daemon/non-TTY creates no invite and prints no share
+  artifacts; no stdout/event/file share channel. `login` never writes a
+  session token. Daemon mode emits `tokimeki-event: ` JSON on stderr
+  (ready/status/error/report); stdout stays terminal bytes or the doctor
+  report. See `cli-mode.ts`, `events.ts`, `doctor-gate.ts`, `share-output.ts`,
+  and `onboarding/`. Host auth accepts `TOKIMEKI_TOKEN` (opaque Host JWT
   or namespace token; requires `TOKIMEKI_NAMESPACE`, auto-prefixes
   `<namespace>.` sessions and rejects an explicit `TOKIMEKI_SESSION` without
   it) or `TOKIMEKI_MASTER_TOKEN` (single-owner fallback). `TOKIMEKI_TOKEN`
@@ -184,6 +190,13 @@ assets/              README icon
   `TOKIMEKI_NAMESPACE_TOKEN` is a hard ConfigError (exit 2). The CLI always
   sends `X-Tokimeki-Token` (never `Authorization`) via
   `buildHostAuthHeaders`.
+- Config v1 (`config-v1/`): `credentials` is one tab-separated
+  `namespace<TAB>token<TAB>relayUrl[<TAB>alias]` line per relay (0600,
+  authoritative); `relay.json` holds `version: 1`, `active`, and non-secret
+  metadata only. Missing/corrupt relay.json is recoverable; malformed
+  credentials and unmatched active/selectors are hard errors. Legacy
+  config.json host keys migrate on the first mutating write. Portable
+  envelopes are version 1 only; `v`/`version: 2` are rejected.
 - `host/`: node-pty, Windows ConPTY, headless xterm mirror, mode tracker,
   resize policy (`latest|min|pinned`), snapshot/flow-control, P2P setup, the
   F12 connection menu, and a separate periodic listener snapshot timer
@@ -195,9 +208,12 @@ assets/              README icon
   menu/log page/size page is open. `TOKIMEKI_LOG_VIEW_ROWS` replaces the
   deprecated `TOKIMEKI_LOG_PANEL_ROWS` as the ring/page capacity.
 - Persistence exception: `persist.ts` may write config/history only on an
-  explicit wizard/menu save; writer whitelist, 0600/atomic/no-follow, JWT
-  session-token rejection, and partial `--config` relay/credential binding are
-  enforced there. Config-file reading stays read-only.
+  explicit wizard/menu save; `config-v1/store.ts` may write credentials/
+  relay.json only from `login`, `relay`, or an explicit wizard save. Writer
+  whitelist, 0600/atomic/no-follow, per-file locks, a cross-file config-v1
+  lock, JWT session-token rejection, and partial `--config` relay/credential
+  binding are enforced there. Read paths never create files; config-file
+  reading stays read-only.
 - `attach/`: raw terminal, alternate screen, snapshot apply, seq reducer,
   reconnect/resync, terminal restore; listener mode sends no input/resize/ACK/
   resync/P2P and Ctrl-C exits only the local listener. `TOKIMEKI_SESSION_TOKEN`
@@ -219,12 +235,13 @@ assets/              README icon
 - Exit codes: `0` success, `1` runtime/connection (including a failed
   `doctor` check and Commander usage errors), `2` invalid `TOKIMEKI_*`
   configuration at host/attach startup.
-- Persistence (v1.4): the onboarding wizard may write `~/.tokimeki/config.json`
-  only on explicit save (five-key whitelist, 0600/atomic/no-follow/lock); a
-  separate `~/.tokimeki/history.json` holds ≤20 connections without host
-  tokens or hosted Session JWTs. `--config` envelopes are read-only and
-  host-only; a file that sets relayUrl without a same-layer credential is
-  rejected.
+- Persistence (0.1.12): host identity lives in `~/.tokimeki/credentials`;
+  `~/.tokimeki/relay.json` holds only `version: 1`, `active`, and non-secret
+  metadata; `config.json` keeps relay/session/preferences; `history.json`
+  holds ≤20 connections without host tokens or hosted Session JWTs. All are
+  0600/atomic/no-follow with per-file locks, and reads never create files.
+  `--config` envelopes are read-only and host-only; a file that sets relayUrl
+  without a same-layer credential is rejected.
 - Logs go to stderr and are redacted; stdout carries terminal bytes only.
 
 ## Development
@@ -271,10 +288,11 @@ env); self-contained v1.4 onboarding e2e:
   user-selected `--passcode <value>` CLI convenience flag (passcodes only, not
   tokens); it is argv-visible, redacted from logs/events, never persisted, and
   docs/help recommend `TOKIMEKI_PASSCODE`.
-- The opt-in `--qr`/`--show-qr` share QR and the stderr
-  `[tokimeki] share URL:` line intentionally display a capability secret on
-  stderr; they never write stdout, daemon events, or files. QR pixels require
-  an interactive TTY; daemon/non-TTY prints no pixels.
+- Default TTY share output (web URL, attach page URL, terminal QR) intentionally
+  displays a capability secret on stderr; it never writes stdout, daemon
+  events, or files. It requires an interactive TTY; daemon/non-TTY creates no
+  TokiAPI invite and prints nothing. `shareProvider=none` never contacts
+  TokiAPI. Never put an invite code in a server path, query, log, or event.
 - The relay can see terminal bytes by design; P2P/TURN change the transport,
   not the trust model. Do not describe the relay as end-to-end encrypted.
   TUN's default `session-token` keyMode is derivable by the relay; only
@@ -284,14 +302,19 @@ env); self-contained v1.4 onboarding e2e:
 - Production deploy/provider/secret changes need explicit user approval.
 - Scan changes for master/session/TURN secrets before committing.
 
-## Known limitations (0.1.11)
+## Known limitations (0.1.12)
 
-- The v1.8.1 CLI surface (anonymous-first host, `login`, `host`, `--passcode`,
-  `--qr`/`--show-qr`, harness help) is unit-tested; it was not exercised
-  against production TokiAPI/relay in this round. QR pixels require a real TTY;
-  daemon/non-TTY prints only the stderr `share URL:` line when an invite URL
-  exists. `--passcode` is argv-visible by design; docs recommend
-  `TOKIMEKI_PASSCODE`.
+- The config-v1/`relay`/default-share surface is unit-tested. The TokiAPI Host
+  JWT share API (`POST /api/tokimeki/host/invite`) and attach-page QR are new;
+  production deploy/verification is a separate, explicit-approval step.
+  Interactive QR output requires a real TTY. Daemon/non-TTY hosts create no
+  invite and do not print a generated session token; provide
+  `TOKIMEKI_SESSION_TOKEN` explicitly for headless attach. `tmux attach` is a
+  local-pane view only, not a remote viewer; tmux is not assumed on Windows.
+  `--passcode` is argv-visible by design; docs recommend `TOKIMEKI_PASSCODE`.
+- TokiAPI credential-line display/copy/download and the config-file mode are
+  both available. The credential line contains a Host JWT; treat the downloaded
+  `.txt` like the JSON config file.
 
 - Strict NAT↔NAT (including P2P attempts and relay fallback) and real Claude/pi
   TUI interaction were manually confirmed at the e2e layer on 2026-11-16; this
@@ -350,6 +373,8 @@ env); self-contained v1.4 onboarding e2e:
 
 - User docs: `README.md`, `docs/cli.md`, `docs/deploy-cloudflare.md`,
   `docs/onboarding-site.md`, `docs/agent-install.md`.
+- Config v1 contract (files, precedence, missing-file matrix, relay commands,
+  envelopes, share artifacts): `docs/config-v1.md`.
 - Wire protocol: `docs/protocol.md`.
 - TUN reliability trade-off (SR-ARQ vs SCTP; v2.0 A/B plan):
   `docs/tunnel-reliability.md`.

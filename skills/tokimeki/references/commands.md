@@ -8,7 +8,8 @@ tokimeki pi [args...]
 tokimeki host [command] [args...] # no args = claude; unknown/-- = run
 tokimeki codex|gemini|cursor|aider|opencode|goose|amp [args...]
 tokimeki run -- <command> [args...]
-tokimeki login                    # save a host token to config.json
+tokimeki login                    # save one credentials line and activate it
+tokimeki relay list|current|use|refresh|remove|import|purge  # >= 0.1.12
 tokimeki attach [share-url] [--listen]
 tokimeki doctor
 tokimeki acp list [--detect]
@@ -22,28 +23,34 @@ Global flags must appear before the command:
 tokimeki --interactive claude     # force interactive onboarding (TTY)
 tokimeki --daemon attach          # force daemon/harness mode
 tokimeki --config tokimeki-config.json claude
-tokimeki --qr host claude         # share QR + stderr share URL line
-tokimeki --show-qr claude         # alias
 tokimeki --passcode <value> attach
 ```
 
-`--interactive`/`--daemon`/`--config`/`--qr`/`--show-qr`/`--passcode` after
+`--interactive`/`--daemon`/`--config`/`--passcode` after
 `claude`/`pi`/`host <cmd>` belong to the hosted TUI and are passed through
-unchanged. `--qr`/`--show-qr` are host-only; `--passcode` is host+attach.
+unchanged. `--passcode` is host+attach. `--qr`/`--show-qr` were removed in
+0.1.12; interactive TTY hosts share by default.
 
 `tokimeki login` accepts `TOKIMEKI_TOKEN` only from the explicit process
-environment or a hidden prompt; it rejects `TOKIMEKI_MASTER_TOKEN` and writes
-relay/token/namespace (plus `credentialKind`) to `config.json`.
+environment or a hidden prompt; it rejects `TOKIMEKI_MASTER_TOKEN`. On
+tokimeki >= 0.1.12 it writes one line to `~/.tokimeki/credentials` and marks it
+active in `~/.tokimeki/relay.json`. On 0.1.11 and older it wrote
+relay/token/namespace to `config.json`.
 
-## Share QR / passcode security
+## Share output / passcode security (>= 0.1.12)
 
-- `--qr`/`--show-qr` is opt-in; the QR is stderr-only, waits for Enter, and
-  contains a capability secret. QR pixels require an interactive TTY.
-- With an invite URL, `[tokimeki] share URL: <url>` is also printed to stderr
-  (even non-TTY) for interactive PTY harnesses. No stdout/event/file channel.
-- The passcode is never embedded in the QR/viewer config; share it separately.
+- Interactive TTY hosts print the share web URL, attach page URL, and terminal
+  QR to stderr by default, then wait for Enter. There is no QR switch.
+- Daemon/non-TTY hosts print no share URL or QR and create no TokiAPI invite.
+  stdout, daemon events, and files never receive share artifacts.
+- Static/self-hosted credentials print the relay onboarding-site URL; only
+  `shareProvider=tokiapi` calls the TokiAPI share API.
+- The QR/share URL is a capability secret; share it only with the intended
+  viewer. The passcode is never embedded; share it separately.
 - `--passcode <value>` puts the passcode in argv (shell history, `ps`, CI
   logs). Use it only when explicitly chosen; prefer `TOKIMEKI_PASSCODE`.
+- Tokimeki 0.1.11 used opt-in `--qr`/`--show-qr` (or `TOKIMEKI_QR=1`);
+  0.1.10 and older have no share switch. Do not mix the contracts.
 
 Daemon mode writes one-line JSON events to **stderr** with the prefix
 `tokimeki-event: ` (ready/status/error/report); stdout stays terminal bytes or
@@ -55,8 +62,9 @@ Runtime configuration is environment-driven. Precedence:
 
 ```text
 explicit TOKIMEKI_* env
-  > --config <file> / TOKIMEKI_CONFIG_FILE
+  > --config <file> / TOKIMEKI_CONFIG_FILE (host-only)
   > TOKIMEKI_CONFIG (JSON envelope)
+  > ~/.tokimeki/credentials (selected by TOKIMEKI_CREDENTIAL or relay.json.active)
   > ~/.tokimeki/config.json
   > defaults
 ```
@@ -68,9 +76,9 @@ explicit TOKIMEKI_* env
 | `TOKIMEKI_NAMESPACE` | Namespace for `TOKIMEKI_TOKEN`; sessions must be `<namespace>.<slug>` |
 | `TOKIMEKI_MASTER_TOKEN` | Deprecated single-owner fallback alias |
 | `TOKIMEKI_SESSION` | Session name (`<namespace>.<slug>` for namespace hosts) |
-| `TOKIMEKI_SESSION_TOKEN` | Viewer credential; host-generated if unset |
+| `TOKIMEKI_SESSION_TOKEN` | Viewer credential; host-generated if unset (daemon does not print a generated one) |
 | `TOKIMEKI_PASSCODE` | Optional session passcode (host + attach; preferred over `--passcode`) |
-| `TOKIMEKI_QR` | `1`/`true` enables the opt-in startup share QR (host only; `--qr`/`--show-qr` map here) |
+| `TOKIMEKI_CREDENTIAL` | Select a stored credential by alias, or by namespace when no alias exists (0.1.12+) |
 | `TOKIMEKI_MODE` | `interactive` or `daemon` (flags override) |
 | `TOKIMEKI_CONFIG_FILE` | Envelope file for host commands (same as `--config`) |
 | `TOKIMEKI_ATTACH_URL` | Share URL for `tokimeki attach`; `-` reads stdin |
@@ -88,22 +96,29 @@ Never put tokens in argv or URLs. `tokimeki --config` and
 0600 on POSIX. The only argv-secret exception is the user-chosen
 `--passcode <value>` convenience flag; prefer `TOKIMEKI_PASSCODE`.
 
-## Files
+## Files (tokimeki >= 0.1.12)
 
-- `~/.tokimeki/config.json` — optional, wizard-written subset of
-  `TOKIMEKI_*` keys; 0600, atomic write. Tokimeki >= 0.1.11 may add
-  `expiresAt`/`credentialKind`/`savedAt`; expired credentials are ignored.
+- `~/.tokimeki/credentials` — one tab-separated line per relay:
+  `namespace<TAB>token<TAB>relayUrl[<TAB>alias]`; 0600, atomic write. The
+  selector is the alias if present, otherwise the namespace. Never print it.
+- `~/.tokimeki/relay.json` — non-secret index: `version: 1`, `active`, and
+  per-relay metadata (`relayUrl`, `namespace`, optional `alias`,
+  `credentialKind`, `shareProvider`, `tokiapiOrigin`, `expiresAt`, `savedAt`,
+  `lastUsedAt`); 0600 for consistency. Expiry is display-only; the relay
+  remains the authority.
+- `~/.tokimeki/config.json` — optional wizard-written relay/session/preferences;
+  host credentials are no longer stored here after migration. Legacy
+  `TOKIMEKI_RELAY_URL`/`TOKIMEKI_TOKEN`/`TOKIMEKI_NAMESPACE` keys remain
+  read-compatible and are removed on the first 0.1.12 write.
 - `~/.tokimeki/history.json` — up to 20 saved connections (relay/session, and
   an opaque OSS session token when the user saves it); 0600. Host tokens,
   passcodes, invite URLs, and hosted Session JWTs are never written.
-- `--config tokimeki-config.json` — TokiAPI-downloaded v1/v2 envelope; read
-  only, never rewritten.
+- `--config tokimeki-config.json` — TokiAPI-downloaded v1 envelope; read only,
+  never rewritten. Version 2 files are rejected before 1.0.
 
-`tokimeki login` writes relay/token/namespace (plus `credentialKind`) through
-the safe writer; the writer's whitelist also permits session/sessionToken, but
-login never writes them. It never writes the passcode or QR switch.
-`tokimeki config purge --yes` removes saved credentials/lifecycle fields but
-keeps relay, namespace, and session. `tokimeki history purge --yes` removes
+`tokimeki login` writes one credential line and activates it. `tokimeki
+config purge --yes` purges config.json, credentials, relay metadata, and saved
+session state; it is destructive. `tokimeki history purge --yes` removes
 expired entries and strips saved session tokens and their lifecycle fields.
-Both require `--yes` (otherwise exit 2). Delete either file to return to
+Both require `--yes` (otherwise exit 2). Delete the files to return to
 environment/default configuration.

@@ -1,0 +1,157 @@
+/**
+ * Interactive host share output.
+ *
+ * In an interactive TTY host, share URLs + QR are the default. The output is
+ * stderr-only and never goes to stdout, daemon events, files, or the viewport.
+ * Non-TTY/daemon hosts write nothing here.
+ */
+
+import { renderUnicodeCompact } from "uqr";
+
+export interface ShareArtifact {
+  /** TokiAPI web viewer URL; also the QR payload. */
+  readonly webUrl: string;
+  /** TokiAPI attach page (client-side QR + download). */
+  readonly attachPageUrl: string | null;
+  readonly expiresAt?: string | null;
+}
+
+export interface ShareOutputConfig {
+  readonly relayUrl: string;
+  readonly shareProvider: "tokiapi" | "none";
+  readonly passcodeRequired: boolean;
+}
+
+export interface PrintShareOutputOptions {
+  readonly mode: "interactive" | "daemon";
+  readonly config: ShareOutputConfig;
+  readonly artifact: ShareArtifact | null;
+  readonly stdin: NodeJS.ReadStream;
+  readonly stderr: NodeJS.WriteStream;
+  /** Test seam for the Enter gate. */
+  readonly waitForEnter?: (stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">;
+}
+
+export type ShareOutputResult = "disabled" | "ok" | "aborted" | "skipped";
+
+/** Compact half-block Unicode QR with medium error correction. */
+export function renderShareQr(payload: string): string {
+  return renderUnicodeCompact(payload, { ecc: "M", border: 2 });
+}
+
+/** Derive the relay's onboarding-site URL from a normalized relay URL. */
+export function relayOnboardingUrl(relayUrl: string): string | null {
+  let parsed: URL;
+  try {
+    parsed = new URL(relayUrl);
+  } catch {
+    return null;
+  }
+  const protocol = parsed.protocol === "wss:" ? "https:" : "http:";
+  const path = parsed.pathname.replace(/\/+$/, "");
+  return `${protocol}//${parsed.host}${path}/`;
+}
+
+export function formatShareWebLines(artifact: ShareArtifact): string[] {
+  return [
+    `[tokimeki] share web: ${artifact.webUrl}`,
+    ...(artifact.attachPageUrl === null
+      ? []
+      : [`[tokimeki] share page: ${artifact.attachPageUrl}`]),
+  ];
+}
+
+export function formatShareQrLines(artifact: ShareArtifact, passcodeRequired: boolean): string[] {
+  const lines = [
+    "[tokimeki] share QR (capability secret; share only with the intended viewer)",
+    "[tokimeki] payload: web URL",
+    ...renderShareQr(artifact.webUrl).split("\n"),
+  ];
+  if (passcodeRequired) {
+    lines.push("[tokimeki] passcode required: share it separately");
+  }
+  return lines;
+}
+
+function writeLine(stream: NodeJS.WriteStream, line: string): void {
+  try {
+    stream.write(`${line}\n`);
+  } catch {
+    // stderr may be gone during shutdown
+  }
+}
+
+/**
+ * Wait for Enter/Return. Resolves `aborted` on EOF/close/error.
+ * Raw mode is not enabled here; the caller has not entered the alternate
+ * screen yet.
+ */
+export async function waitForEnter(stdin: NodeJS.ReadStream): Promise<"entered" | "aborted"> {
+  return await new Promise<"entered" | "aborted">((resolve) => {
+    let settled = false;
+    const finish = (result: "entered" | "aborted"): void => {
+      if (settled) return;
+      settled = true;
+      stdin.removeListener("data", onData);
+      stdin.removeListener("end", onAbort);
+      stdin.removeListener("close", onAbort);
+      stdin.removeListener("error", onAbort);
+      resolve(result);
+    };
+    const onData = (chunk: Buffer | string): void => {
+      const text = typeof chunk === "string" ? chunk : chunk.toString("utf8");
+      if (text.includes("\n") || text.includes("\r")) finish("entered");
+    };
+    const onAbort = (): void => finish("aborted");
+    stdin.on("data", onData);
+    stdin.once("end", onAbort);
+    stdin.once("close", onAbort);
+    stdin.once("error", onAbort);
+    if (typeof stdin.resume === "function") stdin.resume();
+  });
+}
+
+/**
+ * Print share output for an interactive TTY host. Non-TTY/daemon hosts are
+ * silent. Returns `aborted` when the Enter gate sees EOF.
+ */
+export async function printShareOutput(
+  options: PrintShareOutputOptions,
+): Promise<ShareOutputResult> {
+  if (options.mode !== "interactive" || options.stderr.isTTY !== true) {
+    return "disabled";
+  }
+
+  if (options.artifact !== null) {
+    for (const line of formatShareWebLines(options.artifact)) {
+      writeLine(options.stderr, line);
+    }
+    for (const line of formatShareQrLines(options.artifact, options.config.passcodeRequired)) {
+      writeLine(options.stderr, line);
+    }
+    if (options.stdin.isTTY === true) {
+      writeLine(options.stderr, "[tokimeki] scan the QR, then press Enter to start the session");
+      const result = await (options.waitForEnter ?? waitForEnter)(options.stdin);
+      if (result === "aborted") return "aborted";
+    }
+    return "ok";
+  }
+
+  if (options.config.shareProvider === "none") {
+    const onboarding = relayOnboardingUrl(options.config.relayUrl);
+    if (onboarding !== null) {
+      writeLine(options.stderr, `[tokimeki] self-hosted onboarding: ${onboarding}`);
+      writeLine(
+        options.stderr,
+        "[tokimeki] attach there with the session name/token shown by the host banner or F12",
+      );
+    }
+    return "ok";
+  }
+
+  writeLine(
+    options.stderr,
+    "[tokimeki] share URL unavailable; the host will continue without QR/share output",
+  );
+  return "skipped";
+}

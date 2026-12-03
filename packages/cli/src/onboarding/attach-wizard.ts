@@ -1,7 +1,7 @@
 /**
  * Doctor-first attach onboarding wizard (v1.4-C).
  *
- * Accepts a pasted v1/v2 viewer config JSON, a TokiAPI invite URL/code
+ * Accepts a pasted version 1 viewer config JSON, a TokiAPI invite URL/code
  * (exchanged through the documented public endpoint), a history entry, or
  * manual relay/session/token input. The connection test itself reuses the real
  * AttachSession: this wizard only collects configuration.
@@ -81,7 +81,7 @@ function normalizeAttachRelayUrl(raw: string): string {
   return normalized;
 }
 
-function parseViewerConfigJson(raw: string): {
+export function parseViewerConfigJson(raw: string): {
   relayUrl: string | null;
   session: string | null;
   sessionToken: string | null;
@@ -96,9 +96,12 @@ function parseViewerConfigJson(raw: string): {
     throw new ConfigError("the viewer config must be a JSON object");
   }
   const record = parsed as Record<string, unknown>;
-  const version = record.version ?? record.v;
-  if (version !== undefined && version !== 1 && version !== 2) {
-    throw new ConfigError("the viewer config version must be 1 or 2");
+  if (record.v !== undefined) {
+    throw new ConfigError('the viewer config must use "version": 1, not "v"');
+  }
+  const version = record.version;
+  if (version !== undefined && version !== 1) {
+    throw new ConfigError("the viewer config version must be 1");
   }
   const stringField = (name: string): string | null => {
     const value = record[name];
@@ -372,7 +375,7 @@ export async function runAttachWizard(deps: AttachWizardDeps): Promise<AttachWiz
         message: "How do you want to attach?",
         choices: [
           { label: "Invite URL or code (TokiAPI)", value: "invite" },
-          { label: "Viewer config JSON (version 1/2)", value: "json" },
+          { label: "Viewer config JSON (version 1)", value: "json" },
           { label: "Manual relay/session/token", value: "manual" },
         ],
       });
@@ -383,8 +386,7 @@ export async function runAttachWizard(deps: AttachWizardDeps): Promise<AttachWiz
             message: "Paste the invite URL or code (hidden): ",
           });
           if (raw.length === 0) {
-            prompt.print("An invite URL or code is required.");
-            continue;
+            throw new ConfigError("an invite URL or code is required");
           }
           try {
             const collected = await collectFromInvite(deps, raw);
@@ -416,6 +418,9 @@ export async function runAttachWizard(deps: AttachWizardDeps): Promise<AttachWiz
           const raw = await prompt.secret({
             message: "Paste the viewer config JSON (hidden): ",
           });
+          if (raw.length === 0) {
+            throw new ConfigError("the viewer config is required");
+          }
           try {
             const parsed = parseViewerConfigJson(raw);
             if (parsed.relayUrl !== null) initialRelay = parsed.relayUrl;
@@ -489,10 +494,14 @@ export async function runAttachWizard(deps: AttachWizardDeps): Promise<AttachWiz
         const result = writeUserConfig(
           {
             relayUrl: initialRelay ?? undefined,
+            ...(namespace === null ? {} : { namespace }),
             session: initialSession ?? undefined,
             sessionToken: initialToken ?? undefined,
           },
-          { platform: deps.platform ?? process.platform },
+          {
+            platform: deps.platform ?? process.platform,
+            ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+          },
         );
         output.push(...result.warnings);
       }
@@ -504,7 +513,10 @@ export async function runAttachWizard(deps: AttachWizardDeps): Promise<AttachWiz
           ...(hostedJwt ? {} : { sessionToken: initialToken ?? undefined }),
           ...(hostedJwt ? {} : { credentialKind: "opaque-session" as const }),
         },
-        { platform: deps.platform ?? process.platform },
+        {
+          platform: deps.platform ?? process.platform,
+          ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+        },
       );
       output.push(...historyResult.warnings);
       prompt.print("[ok] connection saved");

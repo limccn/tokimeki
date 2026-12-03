@@ -43,7 +43,7 @@ describe("resolveHostDispatch", () => {
   });
 
   it("rejects leading flags after host", () => {
-    for (const args of [["--config", "f"], ["--version"], ["--qr"], ["--passcode", "abc123"]]) {
+    for (const args of [["--config", "f"], ["--version"], ["--daemon"], ["--passcode", "abc123"]]) {
       const dispatch = resolveHostDispatch(args, defaultList);
       expect(dispatch.kind).toBe("usage");
       if (dispatch.kind === "usage") expect(dispatch.message).toContain("must precede");

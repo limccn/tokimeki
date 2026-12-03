@@ -6,6 +6,40 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.12] - 2026-12-03
+
+### Added
+
+- Config v1: host credentials now live in `~/.tokimeki/credentials`
+  (tab-separated `namespace`, `token`, `relayUrl`, optional `alias`, 0600) with
+  a non-secret `~/.tokimeki/relay.json` index (`version`, `active`, metadata).
+  Legacy flat `TOKIMEKI_RELAY_URL`/`TOKIMEKI_TOKEN`/`TOKIMEKI_NAMESPACE`
+  remain readable and migrate to a credential line on the first write.
+- `tokimeki relay list|current|use <alias|namespace>|refresh [name]|remove
+  <name>|import <file>|purge --yes`; `tokimeki login` writes one credential
+  line and sets it active. No command prints token values.
+- Default interactive TTY share output: after onboarding and before the
+  viewport, the host prints the share web URL, attach page URL, and a terminal
+  QR on stderr, then waits for Enter. TokiAPI-backed credentials call
+  `POST /api/tokimeki/host/invite`; anonymous onboarding reuses `anon-host`.
+  Static/self-hosted credentials print the relay onboarding-site URL instead.
+- `TOKIMEKI_CREDENTIAL` selects a stored credential by alias, or by namespace
+  when no alias exists. Missing/corrupt `relay.json` is recoverable; an
+  unmatched active selector is a hard configuration error.
+- `config purge --yes` now also purges `credentials`, `relay.json`, and saved
+  session state. `doctor` applies the stored credential layer.
+
+### Changed
+
+- `--qr`/`--show-qr` and `TOKIMEKI_QR` were removed. Daemon/non-TTY hosts do
+  not create a TokiAPI invite and print no share URL/QR.
+- Portable config envelopes are version 1 only (`version` omitted or `1`).
+  `v`, `v: 2`, and `version: 2` are rejected; TokiAPI and the no-JWT
+  onboarding site emit version 1.
+- TokiAPI Host JWT invite responses use `webUrl`, `attachPageUrl`, and
+  `expiresAt`; the attach page renders/downloads the QR client-side from the
+  `#t-` fragment. No invite code appears in a server path.
+
 ## [0.1.11] - 2026-12-02
 
 ### Added
@@ -570,7 +604,8 @@ First public release.
 > P2P-only AEAD/ARQ tunnel; F1.1 added opt-in XOR parity for single-loss
 > recovery. The 0.1.0 limitation above is kept as the release-time record.
 
-[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.12...HEAD
+[0.1.12]: https://github.com/limccn/tokimeki/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/limccn/tokimeki/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/limccn/tokimeki/compare/v0.1.9...v0.1.10
 [0.1.9]: https://github.com/limccn/tokimeki/compare/v0.1.8...v0.1.9

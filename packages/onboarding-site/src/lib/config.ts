@@ -42,7 +42,7 @@ export function buildHostConfigEnvelope(input: HostConfigInput): string {
   const window = parseWindowSize(input.windowSize);
   return `${JSON.stringify(
     {
-      v: 1,
+      version: 1,
       relayUrl: input.relayUrl,
       token: input.token,
       namespace: input.namespace,

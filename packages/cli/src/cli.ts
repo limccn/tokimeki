@@ -2,9 +2,9 @@
  * Commander wiring for the tokimeki CLI.
  *
  * Runtime options come from the environment; only a few top-level global flags
- * (`--interactive`, `--daemon`, `--config`) and stateless help/version flags are
- * accepted. `claude`/`pi`/`run` arguments (and everything after a hosted TUI
- * command) are passed through untouched.
+ * (`--interactive`, `--daemon`, `--config`, `--passcode`) and stateless
+ * help/version flags are accepted. `claude`/`pi`/`run` arguments (and
+ * everything after a hosted TUI command) are passed through untouched.
  */
 
 import { spawn } from "node:child_process";
@@ -19,6 +19,15 @@ import { readCliVersion } from "./client-info.js";
 import { runDoctor } from "./commands/doctor.js";
 import { LoginError, runLogin } from "./commands/login.js";
 import {
+  runRelayCurrent,
+  runRelayImport,
+  runRelayList,
+  runRelayPurge,
+  runRelayRefresh,
+  runRelayRemove,
+  runRelayUse,
+} from "./commands/relay.js";
+import {
   type AttachConfig,
   ConfigError,
   type DoctorConfig,
@@ -29,6 +38,8 @@ import {
   validatePasscodeValue,
 } from "./config.js";
 import { resolveConfigEnv } from "./config-file.js";
+import { applyStoredHostCredential } from "./config-v1/apply.js";
+import { purgeStoredCredentials } from "./config-v1/operations.js";
 import { isExpired } from "./credential-lifecycle.js";
 import { runDoctorGate } from "./doctor-gate.js";
 import { type CliEventErrorCode, type CliEventWriter, createCliEventWriter } from "./events.js";
@@ -42,6 +53,7 @@ import {
 } from "./help.js";
 import { type HostCommandKind, runHostSession } from "./host/host-session.js";
 import { buildLocalCommand, isLocalHelpPassthrough } from "./host/pty-command.js";
+import type { ShareArtifact } from "./host/share-output.js";
 import { formatHostHelp, resolveHostDispatch } from "./host-dispatch.js";
 import { createRedactor, formatError, isLogLevel, Logger, type LogLevel } from "./logger.js";
 import { parseAttachUrl } from "./onboarding/attach-url.js";
@@ -62,12 +74,14 @@ import {
   exchangeAttachCode,
   getPublicConfig,
   normalizeProviderOrigin,
+  requestHostInvite,
   type TokiApiError,
   TokiApiError as TokiApiErrorClass,
   validateProviderRelayUrl,
 } from "./onboarding/tokiapi.js";
 import {
   clearHistory,
+  looksLikeJwt,
   purgeHistory,
   purgeUserConfig,
   readHistory,
@@ -348,7 +362,15 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       ? undefined
       : { path: globalFlags.configPath, source: "flag" as const };
   const configFile = flagConfigFile ?? existingConfigFile;
-  const nonHostCommands = new Set(["attach", "doctor", "acp", "history", "config", "login"]);
+  const nonHostCommands = new Set([
+    "attach",
+    "doctor",
+    "acp",
+    "history",
+    "config",
+    "login",
+    "relay",
+  ]);
   if (configFile !== undefined && commandName !== undefined && nonHostCommands.has(commandName)) {
     return fail(
       new ConfigError(
@@ -384,13 +406,6 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     return "unknown";
   };
   const switchCommand = classifySwitchCommand(commandName);
-  if (globalFlags.qr === true && (switchCommand === "attach" || switchCommand === "non-host")) {
-    return fail(
-      new ConfigError("--qr/--show-qr are only supported for host commands"),
-      2,
-      "config_invalid",
-    );
-  }
   if (globalFlags.passcode !== undefined && switchCommand === "non-host") {
     return fail(
       new ConfigError("--passcode is supported for host and attach commands"),
@@ -448,13 +463,20 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     } catch (error) {
       return fail(error, 2, "config_invalid");
     }
-    let effectiveEnv = resolved.env;
-    let inviteUrl: string | undefined;
+    let applied: ReturnType<typeof applyStoredHostCredential>;
+    try {
+      applied = applyStoredHostCredential(resolved, env, {
+        homeDir: deps.homeDir,
+        platform,
+        enabled: configEnvOptions.enabled,
+      });
+    } catch (error) {
+      return fail(error, 2, "config_invalid");
+    }
+    let effectiveEnv = applied.env;
+    let shareArtifact: ShareArtifact | undefined;
     let wizardWarnings: readonly string[] = [];
 
-    if (globalFlags.qr === true) {
-      effectiveEnv = { ...effectiveEnv, TOKIMEKI_QR: "1" };
-    }
     if (globalFlags.passcode !== undefined) {
       effectiveEnv = { ...effectiveEnv, TOKIMEKI_PASSCODE: globalFlags.passcode };
       knownSecrets.add(globalFlags.passcode);
@@ -501,6 +523,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
           prompt,
           env: effectiveEnv,
           platform,
+          ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
           ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
           providerOrigin,
         });
@@ -508,7 +531,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
           return 1;
         }
         effectiveEnv = applyWizardEnv(effectiveEnv, result.env);
-        inviteUrl = result.inviteUrl;
+        shareArtifact = result.shareArtifact;
         wizardWarnings = result.warnings;
       } catch (error) {
         if (error instanceof UserAbortError) {
@@ -537,13 +560,73 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     let config: HostConfig;
     let logger: Logger;
     try {
-      config = loadHostConfig({ env: effectiveEnv, cwd, hostname: deps.hostname });
+      config = loadHostConfig({
+        env: effectiveEnv,
+        cwd,
+        hostname: deps.hostname,
+        ...(applied.credential?.metadata === undefined
+          ? {}
+          : {
+              storedCredential: {
+                ...(applied.credential.metadata.shareProvider === undefined
+                  ? {}
+                  : { shareProvider: applied.credential.metadata.shareProvider }),
+                ...(applied.credential.metadata.tokiapiOrigin === undefined
+                  ? {}
+                  : { tokiapiOrigin: applied.credential.metadata.tokiapiOrigin }),
+              },
+            }),
+      });
       logger = makeLogger(config.logLevel, config.secrets);
-      for (const warning of resolved.warnings) logger.warn(warning);
+      for (const warning of applied.warnings) logger.warn(warning);
       for (const warning of wizardWarnings) logger.warn(warning);
       for (const warning of config.warnings) logger.warn(warning);
     } catch (error) {
       return fail(error, 2, "config_invalid");
+    }
+    if (
+      shareArtifact === undefined &&
+      mode === "interactive" &&
+      stderr.isTTY === true &&
+      config.shareProvider === "tokiapi" &&
+      config.tokiapiOrigin !== null
+    ) {
+      let originBound = false;
+      try {
+        // relay.json is a non-secret, rebuildable index. Never send the Host
+        // JWT to an origin that is not bound to the credential's relay.
+        validateProviderRelayUrl(config.relayUrl, config.tokiapiOrigin);
+        originBound = true;
+      } catch {
+        originBound = false;
+      }
+      if (!originBound) {
+        logger.warn(
+          "share invite skipped: stored TokiAPI origin is not bound to the credential relay",
+        );
+      } else if (!looksLikeJwt(config.hostToken)) {
+        logger.warn("share invite skipped: the stored credential is not a Host JWT");
+      } else {
+        try {
+          const grant = await requestHostInvite(
+            config.tokiapiOrigin,
+            config.hostToken,
+            {
+              session: config.session,
+              passcodeRequired: config.passcode !== null,
+            },
+            deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl },
+          );
+          shareArtifact = {
+            webUrl: grant.webUrl,
+            attachPageUrl: grant.attachPageUrl,
+          };
+        } catch (error) {
+          logger.warn(
+            `share invite unavailable; hosting continues without a share URL (${formatError(error)})`,
+          );
+        }
+      }
     }
     if (kind === "claude" && config.claudeBg) {
       logger.warn(
@@ -563,7 +646,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
           env: effectiveEnv,
           mode,
           events,
-          ...(inviteUrl === undefined ? {} : { hostedInviteUrl: inviteUrl }),
+          ...(shareArtifact === undefined ? {} : { shareArtifact }),
         }));
     try {
       return await runHost(config, baseCommand, args, kind, logger);
@@ -834,9 +917,14 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     let logger: Logger;
     try {
       const resolved = resolveConfigEnv(env, configEnvOptions);
-      config = loadDoctorConfig(resolved.env, { configFile: resolved.file });
+      const applied = applyStoredHostCredential(resolved, env, {
+        ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+        platform,
+        enabled: configEnvOptions.enabled,
+      });
+      config = loadDoctorConfig(applied.env, { configFile: resolved.file });
       logger = makeLogger(readLogLevel(resolved.env), config.secrets);
-      for (const warning of resolved.warnings) logger.warn(warning);
+      for (const warning of applied.warnings) logger.warn(warning);
       for (const warning of config.warnings) logger.warn(warning);
     } catch (error) {
       return fail(error, 2, "config_invalid");
@@ -991,6 +1079,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
     "host",
     "attach",
     "login",
+    "relay",
     "doctor",
     "acp",
     "history",
@@ -1139,10 +1228,98 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
 
   program
     .command("login")
-    .description("Authenticate a host token and save it to ~/.tokimeki/config.json")
+    .description("Authenticate a host token and save it to ~/.tokimeki/credentials")
     .addHelpText("after", `\n${LOGIN_HELP}`)
     .action(async () => {
       exitCode = await loginAction();
+    });
+
+  const relayDeps = () => ({
+    ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+    platform,
+    env,
+    stdout,
+    stderr,
+    ...(deps.fetchImpl === undefined ? {} : { fetchImpl: deps.fetchImpl }),
+  });
+
+  const relayProgram = program
+    .command("relay")
+    .description("Manage saved relay credentials (~/.tokimeki/credentials)");
+  relayProgram
+    .command("list")
+    .description("List saved relay credentials without tokens")
+    .action(() => {
+      exitCode = runRelayList(relayDeps());
+    });
+  relayProgram
+    .command("current")
+    .description("Show the active relay credential")
+    .action(() => {
+      exitCode = runRelayCurrent(relayDeps());
+    });
+  relayProgram
+    .command("use")
+    .description("Select the active relay credential")
+    .argument("<name>", "alias or namespace")
+    .action((name: string) => {
+      exitCode = runRelayUse(name, relayDeps());
+    });
+  relayProgram
+    .command("refresh")
+    .description("Refresh credential metadata with /auth/whoami")
+    .argument("[name]", "alias or namespace (default: all)")
+    .action(async (name: string | undefined) => {
+      exitCode = await runRelayRefresh(name, relayDeps());
+    });
+  relayProgram
+    .command("remove")
+    .description("Remove one saved relay credential")
+    .argument("<name>", "alias or namespace")
+    .action((name: string) => {
+      exitCode = runRelayRemove(name, relayDeps());
+    });
+  relayProgram
+    .command("import")
+    .description("Merge a downloaded credential line/file")
+    .argument("<file>", "credential fragment")
+    .option("--use <name>", "set the imported credential active")
+    .option("--refresh", "refresh metadata with /auth/whoami")
+    .option(
+      "--provider <provider>",
+      "share provider metadata for imported lines: none (default) or tokiapi",
+    )
+    .action(
+      async (file: string, options: { use?: string; refresh?: boolean; provider?: string }) => {
+        const providerRaw = options.provider?.toLowerCase();
+        const provider =
+          providerRaw === undefined
+            ? undefined
+            : providerRaw === "none" || providerRaw === "tokiapi"
+              ? providerRaw
+              : null;
+        if (provider === null) {
+          printError(new ConfigError("--provider must be none or tokiapi"));
+          exitCode = 2;
+          return;
+        }
+        exitCode = await runRelayImport(
+          file,
+          {
+            ...(options.use === undefined ? {} : { use: options.use }),
+            ...(options.refresh === true ? { refresh: true } : {}),
+            ...(provider === undefined ? {} : { provider }),
+          },
+          relayDeps(),
+        );
+      },
+    );
+  relayProgram
+    .command("purge")
+    .description("Remove all saved relay credentials and session state")
+    .option("--yes", "confirm removal")
+    .action((options: { yes?: boolean }) => {
+      exitCode = runRelayPurge(options.yes === true, relayDeps());
     });
 
   program
@@ -1179,9 +1356,9 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
 
   program
     .command("config")
-    .description("Manage the saved ~/.tokimeki/config.json credential file")
+    .description("Manage saved tokimeki configuration")
     .command("purge")
-    .description("Remove saved credentials; keep relay, namespace, and session")
+    .description("Purge config.json credentials, stored relays, and saved session state")
     .option("--yes", "confirm credential removal")
     .action((options: { yes?: boolean }) => {
       if (options.yes !== true) {
@@ -1190,6 +1367,9 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
         return;
       }
       try {
+        // Remove the authoritative store first; a corrupt config.json must not
+        // prevent host credentials from being purged.
+        purgeStoredCredentials({ homeDir: deps.homeDir, platform });
         const result = purgeUserConfig({ homeDir: deps.homeDir, platform });
         stdout.write(`purged credentials in ${result.path}\n`);
         exitCode = 0;

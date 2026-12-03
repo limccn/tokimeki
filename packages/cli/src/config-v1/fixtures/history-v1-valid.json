@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "relayUrl": "wss://relay.tokiapi.app",
+      "namespace": "yaya3",
+      "session": "yaya3.laptop",
+      "sessionToken": "test-opaque-session-token",
+      "lastUsedAt": 1764763200000,
+      "credentialKind": "opaque-session",
+      "expiresAt": "2026-12-04T00:00:00.000Z"
+    }
+  ]
+}

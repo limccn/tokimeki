@@ -11,14 +11,22 @@ import {
   buildHostAuthHeaders,
   ConfigError,
   HOST_NAMESPACE_PATTERN,
+  isNamespaceScopedSession,
   MAX_HOST_TOKEN_LENGTH,
   normalizeRelayBaseUrl,
   relayWhoamiUrl,
 } from "../config.js";
+import { migrateLegacyHostIdentity, upsertStoredCredential } from "../config-v1/operations.js";
 import type { CredentialKind } from "../credential-lifecycle.js";
 import { readJsonObjectCapped } from "../http-body.js";
 import type { PromptIO } from "../onboarding/prompt.js";
-import { writeUserConfig } from "../persist.js";
+import { DEFAULT_TOKIAPI_ORIGIN, normalizeProviderOrigin } from "../onboarding/tokiapi.js";
+import {
+  clearLegacyHostIdentity,
+  clearRelayScopedSecrets,
+  clearSessionState,
+  readUserConfigRaw,
+} from "../persist.js";
 
 export const LOGIN_TIMEOUT_MS = 10_000;
 
@@ -51,10 +59,69 @@ export interface LoginResult {
   readonly authMode: "jwt" | "namespace";
   readonly namespace: string | null;
   readonly credentialKind: CredentialKind;
+  readonly shareProvider: "tokiapi" | "none";
   readonly warnings: readonly string[];
 }
 
-type ProbeResult =
+function shareProviderFor(
+  relayUrl: string,
+  env: NodeJS.ProcessEnv,
+  authMode: "jwt" | "namespace",
+): { shareProvider: "tokiapi" | "none"; tokiapiOrigin: string | null } {
+  // A static namespace token on a relay.* hostname is not a TokiAPI Host JWT;
+  // sending it to the Host-JWT-only share API would just fail.
+  if (authMode !== "jwt") return { shareProvider: "none", tokiapiOrigin: null };
+  const raw = env.TOKIMEKI_TOKIAPI_URL ?? DEFAULT_TOKIAPI_ORIGIN;
+  let origin: string;
+  try {
+    origin = normalizeProviderOrigin(raw);
+  } catch {
+    origin = DEFAULT_TOKIAPI_ORIGIN;
+  }
+  try {
+    const provider = new URL(origin);
+    const relay = new URL(relayUrl);
+    const providerHost = provider.hostname.toLowerCase();
+    const relayHost = relay.hostname.toLowerCase();
+    if (relayHost === providerHost || relayHost === `relay.${providerHost}`) {
+      return { shareProvider: "tokiapi", tokiapiOrigin: origin };
+    }
+  } catch {
+    // fall through to none
+  }
+  return { shareProvider: "none", tokiapiOrigin: null };
+}
+
+function identityChange(
+  previous: Record<string, unknown> | null,
+  namespace: string,
+  relayUrl: string,
+): "relay" | "session" | "none" {
+  if (previous === null) return "none";
+  const previousRelayRaw =
+    typeof previous.TOKIMEKI_RELAY_URL === "string" ? previous.TOKIMEKI_RELAY_URL : null;
+  let previousRelay: string | null = null;
+  if (previousRelayRaw !== null) {
+    try {
+      previousRelay = normalizeRelayBaseUrl(previousRelayRaw);
+    } catch {
+      previousRelay = previousRelayRaw;
+    }
+  }
+  if (previousRelay !== null && previousRelay !== relayUrl) return "relay";
+  const previousNamespace =
+    typeof previous.TOKIMEKI_NAMESPACE === "string" ? previous.TOKIMEKI_NAMESPACE : null;
+  if (previousNamespace !== null && previousNamespace !== namespace) return "session";
+  if (
+    typeof previous.TOKIMEKI_SESSION === "string" &&
+    !isNamespaceScopedSession(previous.TOKIMEKI_SESSION, namespace)
+  ) {
+    return "session";
+  }
+  return "none";
+}
+
+export type ProbeResult =
   | {
       readonly ok: true;
       readonly authMode: "jwt" | "namespace";
@@ -84,7 +151,7 @@ function validateNamespace(value: string): string {
   return value;
 }
 
-async function probeHostToken(
+export async function probeHostToken(
   relayUrl: string,
   token: string,
   fetchImpl: typeof fetch,
@@ -220,6 +287,11 @@ export async function runLogin(deps: LoginDeps): Promise<LoginResult> {
     envNamespaceRaw !== undefined && envNamespaceRaw.length > 0
       ? validateNamespace(envNamespaceRaw)
       : null;
+  const explicitNamespaceRaw = deps.explicitEnv.TOKIMEKI_NAMESPACE;
+  const explicitNamespace =
+    explicitNamespaceRaw !== undefined && explicitNamespaceRaw.length > 0
+      ? validateNamespace(explicitNamespaceRaw)
+      : null;
 
   let token: string | null = null;
   const explicitToken = deps.explicitEnv.TOKIMEKI_TOKEN;
@@ -243,13 +315,18 @@ export async function runLogin(deps: LoginDeps): Promise<LoginResult> {
   for (;;) {
     const probe = await probeHostToken(relayUrl, token, fetchImpl);
     if (probe.ok) {
-      if (probe.namespace !== null && envNamespace !== null && probe.namespace !== envNamespace) {
+      if (
+        probe.namespace !== null &&
+        explicitNamespace !== null &&
+        probe.namespace !== explicitNamespace
+      ) {
         throw new ConfigError(
-          `relay whoami namespace ${probe.namespace} does not match TOKIMEKI_NAMESPACE ${envNamespace}`,
+          `relay whoami namespace ${probe.namespace} does not match TOKIMEKI_NAMESPACE ${explicitNamespace}`,
         );
       }
       const namespace =
         probe.namespace ??
+        explicitNamespace ??
         envNamespace ??
         (deps.interactive
           ? await askNamespace(deps)
@@ -260,30 +337,56 @@ export async function runLogin(deps: LoginDeps): Promise<LoginResult> {
             })());
       const credentialKind: CredentialKind =
         probe.authMode === "jwt" ? "host-jwt" : "namespace-token";
-      const result = writeUserConfig(
+      const share = shareProviderFor(relayUrl, deps.env, probe.authMode);
+      const previous = readUserConfigRaw({
+        ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+        ...(deps.platform === undefined ? {} : { platform: deps.platform }),
+      });
+      const persistOptions = {
+        ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+        ...(deps.platform === undefined ? {} : { platform: deps.platform }),
+        ...(deps.now === undefined ? {} : { now: deps.now }),
+      };
+      // Preserve an existing legacy config.json identity before replacing the
+      // flat host keys. This is the first explicit write in the new format.
+      const migrated = migrateLegacyHostIdentity(persistOptions);
+      const result = upsertStoredCredential(
         {
           relayUrl,
           namespace,
           token,
           credentialKind,
-          clearHostCredentials: true,
+          shareProvider: share.shareProvider,
+          ...(share.tokiapiOrigin === null ? {} : { tokiapiOrigin: share.tokiapiOrigin }),
+          ...(probe.expiresAt === null ? {} : { expiresAt: probe.expiresAt }),
         },
-        {
-          ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
-          ...(deps.platform === undefined ? {} : { platform: deps.platform }),
-          ...(deps.now === undefined ? {} : { now: deps.now }),
-        },
+        persistOptions,
       );
+      const clearLegacy = clearLegacyHostIdentity(persistOptions);
+      const sessionWarnings: string[] = [];
+      const change = identityChange(previous, namespace, relayUrl);
+      if (change === "relay") {
+        sessionWarnings.push(...clearRelayScopedSecrets(persistOptions).warnings);
+      } else if (change === "session") {
+        sessionWarnings.push(...clearSessionState(persistOptions).warnings);
+      }
+      const warnings = [
+        ...(migrated?.warnings ?? []),
+        ...result.warnings,
+        ...clearLegacy.warnings,
+        ...sessionWarnings,
+      ];
       const summary = `auth=${probe.authMode}, namespace=${namespace}`;
       say(`[ok] authenticated (${summary})`);
-      for (const warning of result.warnings) say(`[warn] ${warning}`);
-      say(`[ok] saved ${result.path}`);
+      for (const warning of warnings) say(`[warn] ${warning}`);
+      say(`[ok] saved ${result.credentialPath}`);
       return {
-        path: result.path,
+        path: result.credentialPath,
         authMode: probe.authMode,
         namespace,
         credentialKind,
-        warnings: result.warnings,
+        shareProvider: share.shareProvider,
+        warnings,
       };
     }
 

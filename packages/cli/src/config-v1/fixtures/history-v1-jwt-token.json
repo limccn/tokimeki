@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "entries": [
+    {
+      "relayUrl": "wss://relay.tokiapi.app",
+      "session": "yaya3.laptop",
+      "sessionToken": "aaa.bbb.ccc",
+      "lastUsedAt": 1764763200000,
+      "credentialKind": "opaque-session"
+    }
+  ]
+}

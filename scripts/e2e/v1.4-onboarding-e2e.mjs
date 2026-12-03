@@ -4,10 +4,10 @@
  *
  * Starts a local `wrangler dev` relay with a static namespace token, a mock
  * TokiAPI provider, then verifies:
- *   - `tokimeki --config <v2 envelope> run -- ...` hosts without prompts;
+ *   - `tokimeki --config <version 1 envelope> run -- ...` hosts without prompts;
  *   - daemon `ready` events on stderr (host and attach) and the JSON event
  *     prefix;
- *   - the v2 `passcode` field is applied (an attach without the passcode is
+ *   - the version 1 `passcode` field is applied (an attach without the passcode is
  *     rejected, then succeeds with it);
  *   - `tokimeki attach <share-url>` exchanges through /api/config +
  *     /api/tokimeki/attach/cli and attaches on the same relay;
@@ -272,12 +272,12 @@ async function main() {
       "missing config_invalid event",
     );
 
-    // Host from a downloaded v2 config file.
+    // Host from a downloaded version 1 config file.
     const configPath = join(work, "tokimeki-config.json");
     writeFileSync(
       configPath,
       JSON.stringify({
-        v: 2,
+        version: 1,
         relayUrl,
         token: hostToken,
         namespace,
@@ -305,7 +305,7 @@ async function main() {
     );
     assert(hostReady.role === "host" && hostReady.session === session, "host ready fields");
 
-    // The v2 config's passcode must reach the relay verifier: a manual viewer
+    // The version 1 config's passcode must reach the relay verifier: a manual viewer
     // without TOKIMEKI_PASSCODE is rejected.
     const denied = spawnCli(
       ["attach"],

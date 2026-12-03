@@ -20,8 +20,10 @@ import {
   relayWhoamiUrl,
 } from "../config.js";
 import { checkSecretFilePermissions } from "../config-file.js";
+import { migrateLegacyHostIdentity, upsertStoredCredential } from "../config-v1/operations.js";
+import type { ShareArtifact } from "../host/share-output.js";
 import { readJsonObjectCapped } from "../http-body.js";
-import { looksLikeJwt, writeUserConfig } from "../persist.js";
+import { clearLegacyHostIdentity, looksLikeJwt, writeUserConfig } from "../persist.js";
 import type { PromptIO } from "./prompt.js";
 import { UserAbortError } from "./prompt.js";
 import {
@@ -42,6 +44,7 @@ export interface HostWizardDeps {
   readonly prompt: PromptIO;
   readonly env: NodeJS.ProcessEnv;
   readonly platform?: NodeJS.Platform;
+  readonly homeDir?: string;
   readonly fetchImpl?: typeof fetch;
   readonly providerOrigin?: string;
   readonly defaultRelayUrl?: string;
@@ -52,8 +55,8 @@ export interface HostWizardDeps {
 export interface HostWizardResult {
   /** Env keys to overlay on the resolved config env. */
   readonly env: Record<string, string>;
-  /** Capability secret returned by the anonymous path; memory only. */
-  readonly inviteUrl?: string;
+  /** Capability URLs returned by the anonymous path; memory only. */
+  readonly shareArtifact?: ShareArtifact;
   /** Anonymous Host JWT expiry (provider units, diagnostic only). */
   readonly expiresAt?: number;
   /** True when the user was guided to self-deploy and host startup stopped. */
@@ -214,11 +217,7 @@ async function askRelayUrl(deps: HostWizardDeps, initial: string): Promise<strin
   }
 }
 
-async function askNamespace(
-  deps: HostWizardDeps,
-  initial: string | null,
-  session: string | null,
-): Promise<string> {
+async function askNamespace(deps: HostWizardDeps, initial: string | null): Promise<string> {
   for (;;) {
     const raw = await deps.prompt.text({
       message: "Namespace",
@@ -228,10 +227,9 @@ async function askNamespace(
       deps.prompt.print("Namespace must match ^[a-z0-9][a-z0-9_-]{0,31}$");
       continue;
     }
-    if (session !== null && !isNamespaceScopedSession(session, raw)) {
-      deps.prompt.print(`TOKIMEKI_SESSION must start with "${raw}."`);
-      continue;
-    }
+    // The saved session may belong to a previous namespace (for example after
+    // an anonymous host followed by `tokimeki login`). Resolve that in
+    // askSession with a warning instead of trapping the user in this prompt.
     return raw;
   }
 }
@@ -241,7 +239,15 @@ async function askSession(
   initial: string | null,
   namespace: string | null,
 ): Promise<string | undefined> {
-  if (initial === null) {
+  const initialMatches =
+    initial !== null && (namespace === null || isNamespaceScopedSession(initial, namespace));
+  if (initial !== null && !initialMatches) {
+    deps.prompt.print(
+      `[warn] saved session "${initial}" does not match namespace "${namespace ?? "<root>"}"; choose a new session.`,
+    );
+  }
+  const seed = initialMatches ? initial : null;
+  if (seed === null) {
     const custom = await deps.prompt.confirm({
       message: "Choose a session name now? (otherwise it is derived from the hostname)",
       defaultYes: false,
@@ -251,7 +257,7 @@ async function askSession(
   for (;;) {
     const raw = await deps.prompt.text({
       message: "Session name",
-      ...(initial === null ? {} : { defaultValue: initial }),
+      ...(seed === null ? {} : { defaultValue: seed }),
     });
     if (!isValidSessionId(raw)) {
       deps.prompt.print("Session must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$");
@@ -299,6 +305,8 @@ async function saveConfigIfRequested(
     sessionToken?: string;
     expiresAt?: number | null;
     credentialKind?: "host-jwt";
+    shareProvider?: "tokiapi" | "none";
+    tokiapiOrigin?: string;
   },
 ): Promise<{ saved: boolean; warnings: string[] }> {
   const warnings: string[] = [];
@@ -308,12 +316,70 @@ async function saveConfigIfRequested(
     defaultYes: false,
   });
   if (!wants) return { saved: false, warnings };
+  const persistOptions = {
+    platform: deps.platform ?? process.platform,
+    ...(deps.homeDir === undefined ? {} : { homeDir: deps.homeDir }),
+  };
   try {
-    const result = writeUserConfig(values, {
-      platform: deps.platform ?? process.platform,
-    });
-    warnings.push(...result.warnings);
-    deps.prompt.print(`[ok] saved ${result.path}`);
+    const migrated = migrateLegacyHostIdentity(persistOptions);
+    warnings.push(...(migrated?.warnings ?? []));
+    let savedPath: string;
+    if (
+      values.token !== undefined &&
+      values.token.length > 0 &&
+      values.namespace !== undefined &&
+      values.namespace.length > 0
+    ) {
+      const credential = upsertStoredCredential(
+        {
+          relayUrl: values.relayUrl,
+          namespace: values.namespace,
+          token: values.token,
+          ...(values.credentialKind === undefined ? {} : { credentialKind: values.credentialKind }),
+          ...(values.shareProvider === undefined ? {} : { shareProvider: values.shareProvider }),
+          ...(values.tokiapiOrigin === undefined ? {} : { tokiapiOrigin: values.tokiapiOrigin }),
+          ...(values.expiresAt === undefined || values.expiresAt === null
+            ? {}
+            : { expiresAt: values.expiresAt }),
+        },
+        persistOptions,
+      );
+      warnings.push(...credential.warnings);
+      const session = writeUserConfig(
+        {
+          relayUrl: values.relayUrl,
+          ...(values.namespace === undefined ? {} : { namespace: values.namespace }),
+          ...(values.session === undefined ? {} : { session: values.session }),
+          ...(values.sessionToken === undefined ? {} : { sessionToken: values.sessionToken }),
+        },
+        persistOptions,
+      );
+      warnings.push(...session.warnings);
+      savedPath = credential.credentialPath;
+    } else {
+      const session = writeUserConfig(
+        {
+          relayUrl: values.relayUrl,
+          ...(values.namespace === undefined ? {} : { namespace: values.namespace }),
+          ...(values.session === undefined ? {} : { session: values.session }),
+          ...(values.sessionToken === undefined ? {} : { sessionToken: values.sessionToken }),
+        },
+        persistOptions,
+      );
+      warnings.push(...session.warnings);
+      savedPath = session.path;
+    }
+    const persistedNewCredential =
+      values.token !== undefined &&
+      values.token.length > 0 &&
+      values.namespace !== undefined &&
+      values.namespace.length > 0;
+    // A master-token host has no replacement credential line; clearing the
+    // legacy keys would delete the only saved identity.
+    const cleared =
+      persistedNewCredential || migrated !== null ? clearLegacyHostIdentity(persistOptions) : null;
+    warnings.push(...(cleared?.warnings ?? []));
+    deps.prompt.print(`[ok] saved ${savedPath}`);
     return { saved: true, warnings };
   } catch (error) {
     const message = error instanceof Error ? error.message : "unable to save config";
@@ -365,7 +431,7 @@ export async function runHostWizard(deps: HostWizardDeps): Promise<HostWizardRes
 
   const namespace =
     credentialKey === "TOKIMEKI_TOKEN"
-      ? await askNamespace(deps, env.TOKIMEKI_NAMESPACE ?? null, env.TOKIMEKI_SESSION ?? null)
+      ? await askNamespace(deps, env.TOKIMEKI_NAMESPACE ?? null)
       : (env.TOKIMEKI_NAMESPACE ?? null);
 
   // The master token is a single-owner/root credential: the loader ignores
@@ -403,7 +469,9 @@ export async function runHostWizard(deps: HostWizardDeps): Promise<HostWizardRes
     ...(namespaceForEnv === null
       ? { TOKIMEKI_NAMESPACE: "" }
       : { TOKIMEKI_NAMESPACE: namespaceForEnv }),
-    ...(session === undefined ? {} : { TOKIMEKI_SESSION: session }),
+    // An empty value explicitly overrides a stale lower-layer session; the
+    // config loader treats empty as unset.
+    TOKIMEKI_SESSION: session ?? "",
   };
 
   const saved = await saveConfigIfRequested(deps, {
@@ -479,16 +547,23 @@ async function runAnonymousHost(
       prompt.print(`[ok] anonymous namespace: ${grant.namespace}`);
       prompt.print(`[ok] session: ${grant.session}`);
       prompt.print(`[ok] host JWT expires at: ${formatExpiry(grant.expiresAt)}`);
-      if (grant.inviteUrl !== null) {
+      const webUrl = grant.webUrl ?? grant.inviteUrl;
+      const shareArtifact: ShareArtifact | undefined =
+        webUrl === null
+          ? undefined
+          : {
+              webUrl,
+              attachPageUrl: grant.webUrl === null ? null : grant.attachPageUrl,
+            };
+      if (shareArtifact !== undefined) {
         prompt.print("");
-        prompt.print("Invite URL (capability secret, shown once; not saved):");
-        prompt.print(grant.inviteUrl);
-        prompt.print("Share it only with the person who should attach.");
+        prompt.print("The share URL and terminal QR will be shown before the session starts.");
+        prompt.print("They are capability secrets; share them only with the intended viewer.");
       } else {
-        prompt.print("No invite URL was returned; share the viewer config from the host menu.");
+        prompt.print("No share URL was returned; share the viewer config from the host menu.");
       }
       if (passcode !== null) {
-        prompt.print("Passcode required: share it separately from the invite URL.");
+        prompt.print("Passcode required: share it separately from the share URL.");
       }
       const envSessionToken =
         deps.env.TOKIMEKI_SESSION_TOKEN !== undefined && deps.env.TOKIMEKI_SESSION_TOKEN.length > 0
@@ -501,6 +576,8 @@ async function runAnonymousHost(
         session: grant.session,
         sessionToken: envSessionToken,
         credentialKind: "host-jwt",
+        shareProvider: "tokiapi",
+        tokiapiOrigin: providerOrigin,
         expiresAt: grant.expiresAt,
       });
       warnings.push(...saved.warnings);
@@ -516,7 +593,7 @@ async function runAnonymousHost(
           TOKIMEKI_SESSION_TOKEN: envSessionToken,
           ...(passcode === null ? {} : { TOKIMEKI_PASSCODE: passcode }),
         },
-        ...(grant.inviteUrl === null ? {} : { inviteUrl: grant.inviteUrl }),
+        ...(shareArtifact === undefined ? {} : { shareArtifact }),
         ...(grant.expiresAt === null ? {} : { expiresAt: grant.expiresAt }),
         savedConfig: saved.saved,
         warnings,
