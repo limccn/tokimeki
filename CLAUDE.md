@@ -18,10 +18,10 @@ machine. Data can travel over:
 The relay also carries control/signaling, auth, snapshots, ACKs and flow
 control. It is self-hostable on Cloudflare Workers + Durable Objects.
 
-## Release identity (0.1.12)
+## Release identity (0.1.13)
 
-- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.12`.
-- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.12`; the CLI
+- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.13`.
+- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.13`; the CLI
   depends on it. Publish protocol **before** the CLI.
 - Relay package `@limccn/tokimeki-relay` is private; deploy with Wrangler, not npm.
 - License: Apache-2.0 (`LICENSE`, `NOTICE`).
@@ -157,8 +157,9 @@ assets/              README icon
 ## CLI notes
 
 - `cli.ts` wires `claude`, `pi`, `run -- <cmd>`, `host` (first-argument
-  dispatcher: no args = claude, unknown/`--` = run), the 9-command ACP
-  allow-list (`acp list [--detect]`), `login` (host token only; whoami +
+  dispatcher: no args = claude, unknown/`--` = run), the 14-application ACP
+  allow-list plus aliases (`acp list [--detect]`; `cursor-agent`,
+  `qodercn`/`qoderclicn`, and `cbc` dispatch too), `login` (host token only; whoami +
   credentials/relay.json), `relay list|current|use|refresh|remove|import|purge`,
   `attach` (`--listen`; optional share URL/`TOKIMEKI_ATTACH_URL`), `doctor`,
   and `history`/`config purge`; top-level
@@ -203,10 +204,13 @@ assets/              README icon
   (`TOKIMEKI_LISTENER_SNAPSHOT_MS`, default 1000 ms) that never pauses the PTY.
 - `terminal/viewport/`: rectangular fixed-grid viewport above the status bar
   (no corner/L-shaped log area), F12 connection menu, in-banner paged debug log
-  page (`d`, PgUp/PgDn), and the F12 key router (`menu.ts`, `log-ring.ts`).
-  F11 is ordinary input while the banner is closed and is consumed while the
-  menu/log page/size page is open. `TOKIMEKI_LOG_VIEW_ROWS` replaces the
-  deprecated `TOKIMEKI_LOG_PANEL_ROWS` as the ring/page capacity.
+  page (`d`, PgUp/PgDn), in-banner share QR/URL page (`q`, only when a TokiAPI
+  `ShareArtifact` exists; host-session builds it via
+  `host/share-output.ts#formatSharePageLines`), and the F12 key router
+  (`menu.ts`, `log-ring.ts`). F11 is ordinary input while the banner is closed
+  and is consumed while the menu/log/share/size page is open.
+  `TOKIMEKI_LOG_VIEW_ROWS` replaces the deprecated `TOKIMEKI_LOG_PANEL_ROWS`
+  as the ring/page capacity.
 - Persistence exception: `persist.ts` may write config/history only on an
   explicit wizard/menu save; `config-v1/store.ts` may write credentials/
   relay.json only from `login`, `relay`, or an explicit wizard save. Writer
@@ -235,7 +239,7 @@ assets/              README icon
 - Exit codes: `0` success, `1` runtime/connection (including a failed
   `doctor` check and Commander usage errors), `2` invalid `TOKIMEKI_*`
   configuration at host/attach startup.
-- Persistence (0.1.12): host identity lives in `~/.tokimeki/credentials`;
+- Persistence (0.1.13): host identity lives in `~/.tokimeki/credentials`;
   `~/.tokimeki/relay.json` holds only `version: 1`, `active`, and non-secret
   metadata; `config.json` keeps relay/session/preferences; `history.json`
   holds ≤20 connections without host tokens or hosted Session JWTs. All are
@@ -302,7 +306,7 @@ env); self-contained v1.4 onboarding e2e:
 - Production deploy/provider/secret changes need explicit user approval.
 - Scan changes for master/session/TURN secrets before committing.
 
-## Known limitations (0.1.12)
+## Known limitations (0.1.13)
 
 - The config-v1/`relay`/default-share surface is unit-tested. The TokiAPI Host
   JWT share API (`POST /api/tokimeki/host/invite`) and attach-page QR are new;
@@ -315,6 +319,11 @@ env); self-contained v1.4 onboarding e2e:
 - TokiAPI credential-line display/copy/download and the config-file mode are
   both available. The credential line contains a Host JWT; treat the downloaded
   `.txt` like the JSON config file.
+- 0.1.13 ACP expansion and F12 share page: the 14-application catalog, aliases,
+  fixed-window dispatch, share-page layout, narrow/short degradation, and
+  no-artifact menu regression are unit-tested. A real-TTY QR scan and
+  individual Kimi/Qoder/CodeBuddy/ZCode/omp TUI interactions remain manual
+  acceptance, not exhaustive vendor validation.
 
 - Strict NAT↔NAT (including P2P attempts and relay fallback) and real Claude/pi
   TUI interaction were manually confirmed at the e2e layer on 2026-11-16; this

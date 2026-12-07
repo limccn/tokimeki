@@ -530,6 +530,8 @@ describe("v1.4 CLI onboarding wiring", () => {
         { argv: ["host"], command: "claude", kind: "claude", args: [] },
         { argv: ["host", "pi"], command: "pi", kind: "pi", args: [] },
         { argv: ["host", "codex", "-m", "x"], command: "codex", kind: "custom", args: ["-m", "x"] },
+        { argv: ["host", "kimi"], command: "kimi", kind: "custom", args: [] },
+        { argv: ["host", "cbc", "--flag"], command: "cbc", kind: "custom", args: ["--flag"] },
         { argv: ["host", "htop", "-d", "1"], command: "htop", kind: "run", args: ["-d", "1"] },
         { argv: ["host", "--", "bash", "-l"], command: "bash", kind: "run", args: ["-l"] },
       ];

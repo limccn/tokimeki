@@ -1069,7 +1069,7 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
   };
 
   // Dynamic TUI subcommands: any non-option first arg whose basename is in the
-  // ACP allow-list (TOKIMEKI_WINDOW_TUI or the built-in 9-command default) is
+  // ACP allow-list (TOKIMEKI_WINDOW_TUI or the built-in ACP dispatch default) is
   // hosted directly. The list is also the allow-list: unknown commands never
   // spawn anything implicitly.
   const knownCommands = new Set([

@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { ACP_CATALOG } from "./catalog.js";
+import { ACP_CATALOG, ACP_DISPATCH_NAMES } from "./catalog.js";
 import { detectAcps, formatAcpList } from "./detect.js";
 
 const dirs: string[] = [];
@@ -21,7 +21,7 @@ afterEach(() => {
 });
 
 describe("ACP catalog", () => {
-  it("contains the nine TokiAPI ACP applications", () => {
+  it("contains the fourteen TokiAPI ACP applications in order", () => {
     expect(ACP_CATALOG.map((entry) => entry.command)).toEqual([
       "claude",
       "pi",
@@ -32,13 +32,49 @@ describe("ACP catalog", () => {
       "opencode",
       "goose",
       "amp",
+      "kimi",
+      "qoder",
+      "codebuddy",
+      "zcode",
+      "omp",
     ]);
+    expect(ACP_CATALOG).toHaveLength(14);
   });
 
-  it("formats a non-detect table", () => {
+  it("labels the new applications and exposes dispatch aliases", () => {
+    expect(ACP_CATALOG.find((entry) => entry.id === "kimi")?.label).toBe("Kimi Code");
+    expect(ACP_CATALOG.find((entry) => entry.id === "qoder")?.label).toBe("Qoder CLI");
+    expect(ACP_CATALOG.find((entry) => entry.id === "codebuddy")?.label).toBe("CodeBuddy Code");
+    expect(ACP_CATALOG.find((entry) => entry.id === "zcode")?.label).toBe("ZCode");
+    expect(ACP_CATALOG.find((entry) => entry.id === "omp")?.label).toBe("Oh My Pi");
+
+    const dispatchNames = [
+      "kimi",
+      "qoder",
+      "qodercn",
+      "qoderclicn",
+      "codebuddy",
+      "cbc",
+      "zcode",
+      "omp",
+    ];
+    for (const name of dispatchNames) {
+      expect(ACP_DISPATCH_NAMES).toContain(name);
+    }
+    expect(new Set(ACP_DISPATCH_NAMES).size).toBe(ACP_DISPATCH_NAMES.length);
+    expect(ACP_DISPATCH_NAMES.every((name) => name === name.toLowerCase())).toBe(true);
+  });
+
+  it("formats a non-detect table with aliases and dispatch names", () => {
     const output = formatAcpList([], { detect: false });
     expect(output).toContain("claude");
+    expect(output).toContain(
+      "aliases: cursor=cursor-agent; qoder=qoderclicn,qodercn; codebuddy=cbc",
+    );
     expect(output).toContain("default TOKIMEKI_WINDOW_TUI:");
+    for (const command of ["kimi", "qoder", "codebuddy", "zcode", "omp", "cbc"]) {
+      expect(output).toContain(command);
+    }
   });
 });
 
@@ -79,6 +115,36 @@ describe("read-only PATH detection", () => {
     });
     expect(detection.find((entry) => entry.id === "gemini")?.installed).toBe(true);
     expect(detection.find((entry) => entry.id === "cursor")?.installed).toBe(true);
+  });
+
+  it("matches Qoder regional aliases and the CodeBuddy alias", () => {
+    const qoderDir = tempDir();
+    writeFileSync(join(qoderDir, "qodercn.CMD"), "@echo off\r\n");
+    const qoder = detectAcps({
+      env: { PATH: qoderDir, PATHEXT: ".CMD" },
+      platform: "win32",
+      cwd: qoderDir,
+    });
+    expect(qoder.find((entry) => entry.id === "qoder")?.installed).toBe(true);
+    expect(qoder.find((entry) => entry.id === "codebuddy")?.installed).toBe(false);
+
+    const qoderCliDir = tempDir();
+    writeFileSync(join(qoderCliDir, "qoderclicn.CMD"), "@echo off\r\n");
+    const qoderCli = detectAcps({
+      env: { PATH: qoderCliDir, PATHEXT: ".CMD" },
+      platform: "win32",
+      cwd: qoderCliDir,
+    });
+    expect(qoderCli.find((entry) => entry.id === "qoder")?.installed).toBe(true);
+
+    const codebuddyDir = tempDir();
+    writeFileSync(join(codebuddyDir, "cbc.CMD"), "@echo off\r\n");
+    const codebuddy = detectAcps({
+      env: { PATH: codebuddyDir, PATHEXT: ".CMD" },
+      platform: "win32",
+      cwd: codebuddyDir,
+    });
+    expect(codebuddy.find((entry) => entry.id === "codebuddy")?.installed).toBe(true);
   });
 
   it("handles empty, duplicate, and relative PATH entries", () => {

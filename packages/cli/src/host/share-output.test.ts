@@ -3,6 +3,7 @@ import { PassThrough } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import {
+  formatSharePageLines,
   formatShareQrLines,
   formatShareWebLines,
   type PrintShareOutputOptions,
@@ -183,6 +184,137 @@ describe("share output", () => {
     expect(result).toBe("skipped");
     expect(err.text()).toContain("share URL unavailable");
     expect(err.text()).not.toContain("share QR");
+  });
+});
+
+describe("F12 share page layout", () => {
+  const qrBlocks = /[▀▄█]/;
+  const pageArtifact = {
+    webUrl: "https://tokiapi.app/#t-code123",
+    attachPageUrl: "https://tokiapi.app/tokimeki/attach/#t-code123",
+  };
+
+  function renderedRows(lines: readonly string[], width: number): number {
+    return lines.reduce((total, line) => total + Math.max(1, Math.ceil(line.length / width)), 0);
+  }
+
+  it("lays out title, URLs, QR and footer for an 80x24 terminal", () => {
+    const lines = formatSharePageLines({
+      artifact: pageArtifact,
+      passcodeRequired: false,
+      innerWidth: 76,
+      maxRows: 22,
+    });
+    expect(lines[0]).toBe("TOKIMEKI SHARE");
+    expect(lines).toContain(`web: ${pageArtifact.webUrl}`);
+    expect(lines).toContain(`page: ${pageArtifact.attachPageUrl}`);
+    expect(lines.at(-1)).toBe("q/Esc back");
+    expect(renderedRows(lines, 76)).toBe(22);
+    // The QR block is emitted contiguously and byte-for-byte intact.
+    expect(lines.join("\n")).toContain(renderShareQr(pageArtifact.webUrl));
+  });
+
+  it("drops optional URL rows before truncating the QR on a short terminal", () => {
+    const qrLines = renderShareQr(pageArtifact.webUrl).split("\n");
+    const lines = formatSharePageLines({
+      artifact: pageArtifact,
+      passcodeRequired: false,
+      innerWidth: 76,
+      maxRows: qrLines.length + 1,
+    });
+    expect(lines).toEqual([...qrLines, "q/Esc back"]);
+  });
+
+  it("keeps the QR intact in a 40-column terminal for a short URL", () => {
+    const lines = formatSharePageLines({
+      artifact: pageArtifact,
+      passcodeRequired: false,
+      innerWidth: 36,
+      maxRows: 22,
+    });
+    expect(renderedRows(lines, 36)).toBeLessThanOrEqual(22);
+    expect(lines.join("\n")).toContain(renderShareQr(pageArtifact.webUrl));
+    const qrWidth = Math.max(
+      ...renderShareQr(pageArtifact.webUrl)
+        .split("\n")
+        .map((line) => line.length),
+    );
+    expect(qrWidth).toBeLessThanOrEqual(36);
+  });
+
+  it("shows the minimum column hint instead of a broken QR for a long URL", () => {
+    const artifact = {
+      webUrl: `https://relay.example.com/attach/${"x".repeat(60)}`,
+      attachPageUrl: null,
+    };
+    const qrWidth = Math.max(
+      ...renderShareQr(artifact.webUrl)
+        .split("\n")
+        .map((line) => line.length),
+    );
+    expect(qrWidth).toBeGreaterThan(36);
+    const lines = formatSharePageLines({
+      artifact,
+      passcodeRequired: false,
+      innerWidth: 36,
+      maxRows: 22,
+    });
+    expect(lines).toContain("TOKIMEKI SHARE");
+    expect(lines).toContain(`terminal too narrow for QR: need at least ${qrWidth + 4} cols`);
+    expect(lines).toContain(`web: ${artifact.webUrl}`);
+    expect(lines.at(-1)).toBe("q/Esc back");
+    expect(lines.join("\n")).not.toMatch(qrBlocks);
+    expect(lines.join("\n")).not.toContain("page:");
+  });
+
+  it("shows the minimum row hint instead of a truncated QR", () => {
+    const qrRows = renderShareQr(pageArtifact.webUrl).split("\n").length;
+    const lines = formatSharePageLines({
+      artifact: pageArtifact,
+      passcodeRequired: false,
+      innerWidth: 76,
+      maxRows: qrRows,
+    });
+    expect(lines).toContain("TOKIMEKI SHARE");
+    expect(lines).toContain(`terminal too short for QR: need at least ${qrRows + 1} rows`);
+    expect(lines).toContain(`web: ${pageArtifact.webUrl}`);
+    expect(lines.at(-1)).toBe("q/Esc back");
+    expect(lines.join("\n")).not.toMatch(qrBlocks);
+  });
+
+  it("notes a separately shared passcode without printing a value", () => {
+    const lines = formatSharePageLines({
+      artifact: pageArtifact,
+      passcodeRequired: true,
+      innerWidth: 76,
+      maxRows: 22,
+    });
+    const text = lines.join("\n");
+    expect(text).toContain("q/Esc back · passcode shared separately");
+    expect(text).not.toContain("passcode:");
+    expect(lines.join("\n")).toContain(renderShareQr(pageArtifact.webUrl));
+  });
+
+  it("omits the attach page line when the provider returned only a web URL", () => {
+    const lines = formatSharePageLines({
+      artifact: { webUrl: "https://tokiapi.app/#t-legacy", attachPageUrl: null },
+      passcodeRequired: false,
+      innerWidth: 76,
+      maxRows: 22,
+    });
+    expect(lines.join("\n")).not.toContain("page:");
+    expect(lines.join("\n")).toContain("web: https://tokiapi.app/#t-legacy");
+  });
+
+  it("clamps a degenerate layout context instead of throwing", () => {
+    const lines = formatSharePageLines({
+      artifact: pageArtifact,
+      passcodeRequired: false,
+      innerWidth: 0,
+      maxRows: 0,
+    });
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join("\n")).not.toMatch(qrBlocks);
   });
 });
 

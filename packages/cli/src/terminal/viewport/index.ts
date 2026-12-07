@@ -15,6 +15,7 @@ import {
   type MenuAction,
   MenuController,
   type MenuModel,
+  type MenuSharePageProvider,
   type ResizeEditorOptions,
 } from "./menu.js";
 import { ModeSynchronizer, readTerminalInputModes } from "./modes.js";
@@ -22,7 +23,13 @@ import { MouseInputTranslator, type MouseTranslationMap } from "./mouse.js";
 import { ViewportRenderer, type ViewportRendererOptions, type ViewportStatus } from "./renderer.js";
 
 export type { ViewportCamera, ViewportFrame } from "./geometry.js";
-export type { MenuAction, MenuItem, MenuModel } from "./menu.js";
+export type {
+  MenuAction,
+  MenuItem,
+  MenuModel,
+  MenuSharePageContext,
+  MenuSharePageProvider,
+} from "./menu.js";
 export type {
   ViewportRelayState,
   ViewportRole,
@@ -42,6 +49,8 @@ export interface LocalMenuOptions {
   readonly inviteUrl?: string;
   /** Resize editor state; shared with the session so it stays current. */
   readonly resize?: ResizeEditorOptions;
+  /** Share QR/URL page content (capability secret, memory only). */
+  readonly sharePage?: MenuSharePageProvider;
 }
 
 export interface LocalViewportOptions {
@@ -111,6 +120,7 @@ export class LocalViewport {
             },
           }
         : {}),
+      ...(options.menu?.sharePage === undefined ? {} : { sharePage: options.menu.sharePage }),
     });
     this.#renderer.setCopyText(options.menu?.copyText ?? "");
     this.#mirror.setOnParsed(() => this.#handleParsed());

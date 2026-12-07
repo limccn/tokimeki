@@ -14,7 +14,7 @@
  *   - no config/history files are written for the share-URL path;
  *   - the Workers Static Assets onboarding page is served at `/` while
  *     `/healthz` and `/auth/whoami` stay Worker routes;
- *   - `tokimeki acp list` covers the nine ACP commands.
+ *   - `tokimeki acp list` covers the 14 ACP commands and aliases.
  *
  * Environment:
  *   E2E_TIMEOUT_MS   default 90000
@@ -253,10 +253,19 @@ async function main() {
       "codex",
       "gemini",
       "cursor",
+      "cursor-agent",
       "aider",
       "opencode",
       "goose",
       "amp",
+      "kimi",
+      "qoder",
+      "qoderclicn",
+      "qodercn",
+      "codebuddy",
+      "cbc",
+      "zcode",
+      "omp",
     ]) {
       assert(acpOut.stdout.includes(command), `acp list missing ${command}`);
     }

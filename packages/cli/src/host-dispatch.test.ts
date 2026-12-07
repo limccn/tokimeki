@@ -8,10 +8,19 @@ const defaultList = new Set([
   "codex",
   "gemini",
   "cursor",
+  "cursor-agent",
   "aider",
   "opencode",
   "goose",
   "amp",
+  "kimi",
+  "qoder",
+  "qoderclicn",
+  "qodercn",
+  "codebuddy",
+  "cbc",
+  "zcode",
+  "omp",
 ]);
 
 describe("resolveHostDispatch", () => {
@@ -74,6 +83,17 @@ describe("resolveHostDispatch", () => {
     });
   });
 
+  it("dispatches the new ACP commands and regional aliases", () => {
+    const commands = ["kimi", "qoder", "qodercn", "qoderclicn", "codebuddy", "cbc", "zcode", "omp"];
+    for (const command of commands) {
+      expect(resolveHostDispatch([command, "--version"], defaultList)).toEqual({
+        kind: "custom",
+        command,
+        args: ["--version"],
+      });
+    }
+  });
+
   it("supports host run and Windows executable suffixes", () => {
     expect(resolveHostDispatch(["run", "--", "bash", "-l"], defaultList)).toEqual({
       kind: "run",
@@ -95,6 +115,8 @@ describe("resolveHostDispatch", () => {
     const help = formatHostHelp();
     expect(help).toContain("tokimeki host");
     expect(help).toContain("host -- bash");
+    expect(help).toContain("host kimi");
+    expect(help).toContain("host codebuddy");
     expect(help).toContain("must precede");
   });
 });

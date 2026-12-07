@@ -225,8 +225,9 @@ DEBUG 日志、宽终端侧栏）。进程接管仅规划。
   （`#t-<code>`）经 `attach/cli` 兑换 Session JWT 后 attach。`jwt`/0.1.4
   已于 2026-11-23 并入 `develop`（a427bf2），v2/passcode/Session JWT
   可用。
-- **I ACP/TUI**：CLI 覆盖 TokiAPI 预定义的 9 种 ACP
-  （claude/pi/codex/gemini/cursor/aider/opencode/goose/amp）；先研究
+- **I ACP/TUI**：CLI 覆盖 TokiAPI 预定义的 ACP（v1.4 为 9 种：
+  claude/pi/codex/gemini/cursor/aider/opencode/goose/amp；后续扩展到 14 种并支持
+  qoder/codebuddy 别名）；先研究
   TUI 自动识别（只读 PATH、不执行未知二进制），再按结论实现。
 - **J no-JWT 静态接入站**：与 relay 绑定、只适配 multi-namespace 静态
   token、纯静态、无 JWT/后端；复用 TokiAPI（MIT）可用代码/UI 设计，
