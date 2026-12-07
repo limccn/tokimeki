@@ -140,6 +140,16 @@ tokimeki attach
 
 `tokimeki doctor` 用于检查本地 PTY 与 relay 配置。
 
+### CLI 0.1.13：ACP 扩展与 F12 分享页
+
+- **14 个 ACP 应用**：新增 Kimi Code（`kimi`）、Qoder CLI（`qoder`）、
+  CodeBuddy Code（`codebuddy`）、ZCode（`zcode`）、Oh My Pi（`omp`）；
+  Qoder 中国版别名 `qodercn`/`qoderclicn`、CodeBuddy 别名 `cbc`、Cursor
+  别名 `cursor-agent` 可直接派发并默认使用固定 TUI 窗口。
+- **F12 分享页**：有 TokiAPI 分享产物时，主菜单显示真实分享 URL；按 `q`
+  打开 banner 内的二维码/URL 页（含 web 与 attach URL）。窄/矮终端显示
+  最小列宽/行数提示，不输出破损二维码；非 TokiAPI 菜单保持原样。
+
 ### v1.8.2 / CLI 0.1.12：零配置 host、login、relay 管理与默认分享
 
 - **匿名优先**：没有 host 凭证时，交互式 `tokimeki claude` / `tokimeki host`
@@ -292,10 +302,10 @@ relay、ICE 凭据到期前自动刷新、TURN provider 失败后重试一次再
 
 ## 状态
 
-`0.1.12` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新，以及 config v1/零配置表面（匿名优先 host、`tokimeki login`、`tokimeki relay`、`tokimeki host`、`--passcode`、TTY 默认 share URL/二维码、version 1 信封、agent/harness help）。从
+`0.1.13` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新、0.1.13 ACP 扩展与 F12 TokiAPI 分享页，以及 config v1/零配置表面（匿名优先 host、`tokimeki login`、`tokimeki relay`、`tokimeki host`、`--passcode`、TTY 默认 share URL/二维码、version 1 信封、agent/harness help）。从
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) 安装（同时镜像到 GitHub
 Packages，见 [docs/release.md](docs/release.md)），或查看
-[v0.1.12 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.12)。
+[v0.1.13 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.13)。
 P2P 直连是尽力而为；TURN 或 Worker relay 是可靠回退。已知限制与 v1.1
 功能演进见 [CHANGELOG.md](CHANGELOG.md) 与 [`CLAUDE.md`](CLAUDE.md)。
 

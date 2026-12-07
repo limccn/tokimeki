@@ -6,6 +6,33 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.13] - 2026-12-07
+
+### Added
+
+- ACP catalog grows to 14 applications: Kimi Code (`kimi`), Qoder CLI
+  (`qoder`), CodeBuddy Code (`codebuddy`), ZCode (`zcode`), and Oh My Pi
+  (`omp`) join the existing Claude/pi/Codex/Gemini/Cursor/Aider/OpenCode/
+  Goose/Amp entries. Qoder regional (`qodercn`, `qoderclicn`), CodeBuddy
+  (`cbc`), and Cursor (`cursor-agent`) aliases dispatch and use the fixed TUI
+  window by default; `tokimeki acp list [--detect]` reports them.
+- F12 connection menu: when a TokiAPI share artifact exists, the main menu
+  shows the real share URL and `q` opens an in-banner share page with the QR
+  of the web URL plus the web/attach URLs. The QR is never hard-wrapped; narrow
+  or short terminals get a minimum-column/row hint. `shareProvider=none` keeps
+  the previous menu unchanged, and passcodes are never displayed.
+
+### Changed
+
+- The static onboarding-site ACP catalog and command examples mirror the
+  14-application CLI catalog. The TokiAPI web ACP list is synced in the
+  companion repository.
+
+### Fixed
+
+- `tokimeki acp list` column alignment for the 9-character `codebuddy` id and
+  stale 9-application references in README, docs, and skill references.
+
 ## [0.1.12] - 2026-12-03
 
 ### Added
@@ -604,7 +631,8 @@ First public release.
 > P2P-only AEAD/ARQ tunnel; F1.1 added opt-in XOR parity for single-loss
 > recovery. The 0.1.0 limitation above is kept as the release-time record.
 
-[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.12...HEAD
+[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.13...HEAD
+[0.1.13]: https://github.com/limccn/tokimeki/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/limccn/tokimeki/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/limccn/tokimeki/compare/v0.1.10...v0.1.11
 [0.1.10]: https://github.com/limccn/tokimeki/compare/v0.1.9...v0.1.10

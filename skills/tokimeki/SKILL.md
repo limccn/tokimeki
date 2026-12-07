@@ -208,7 +208,7 @@ URL, and a terminal QR to **stderr**, then waits for Enter. There is no
 - The QR/share URL is a capability secret; never paste it into chat, logs, or a
   ticket. Share it only with the intended viewer, on a channel the user chose.
 - The passcode is never embedded. Share it separately.
-- On the first CLI release after 0.1.12, when a TokiAPI share URL exists, the
+- On tokimeki >= 0.1.13, when a TokiAPI share URL exists, the
   F12 main menu shows the real share URL and `q` opens an in-banner share page
   with the web URL, attach page URL, and QR. Press `q`/Esc to return; F12/Ctrl-]
   closes the banner. There is still no standalone `tokimeki share` command.
@@ -248,8 +248,8 @@ URL, and a terminal QR to **stderr**, then waits for Enter. There is no
   portrait, `l` 120x18 phone landscape on 0.1.11+. 0.1.10 used `m` 40x80 and
   had no `l`; check `tokimeki --version` before naming them.
 - On tokimeki >= 0.1.10, `d` opens a paged debug log (PgUp/PgDn, Esc back) when
-  `TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS>0`. On the first CLI
-  release after 0.1.12, `q` opens the share QR/URL page when a TokiAPI share
+  `TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS>0`. On tokimeki
+  >= 0.1.13, `q` opens the share QR/URL page when a TokiAPI share
   artifact exists (`q`/Esc back; absent artifact means no `q` page). F11 is
   ordinary input while the banner is closed and is consumed while a menu/page
   is open.

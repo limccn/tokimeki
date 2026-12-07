@@ -49,7 +49,7 @@ relay/token/namespace to `config.json`.
   `shareProvider=tokiapi` calls the TokiAPI share API.
 - The QR/share URL is a capability secret; share it only with the intended
   viewer. The passcode is never embedded; share it separately.
-- On the first CLI release after 0.1.12, an interactive host with a TokiAPI
+- On tokimeki >= 0.1.13, an interactive host with a TokiAPI
   share artifact can press F12 and then `q` to reopen the share URL/QR page
   inside the banner; `q`/Esc returns to the menu. Without an artifact the `q`
   page does not exist. 0.1.12 and earlier have no F12 QR page.

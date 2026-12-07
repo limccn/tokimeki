@@ -58,9 +58,9 @@ it. Uninstall leaves ~/.tokimeki/ user data untouched unless the user asks.
 ## Notes
 
 - Distribution gate: the skill is on `main` and in the release tags, so the
-  default-branch command above works. The `v0.1.12` release carries the
-  config-v1/share/tmux updates. Local discovery is verified with
-  `npx skills add . --list`.
+  default-branch command above works. The `v0.1.13` release carries the ACP
+  expansion and F12 share page; `v0.1.12` carried the config-v1/share/tmux
+  updates. Local discovery is verified with `npx skills add . --list`.
 
 - There is no registry short name. `npx skills add tokimeki` is invalid; use
   `limccn/tokimeki`.

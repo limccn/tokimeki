@@ -182,6 +182,19 @@ tokimeki attach "https://tokiapi.app/#t-<code>"
 `tokimeki doctor` checks the local PTY and relay configuration. Interactive
 first-time host/attach also runs doctor and then the corresponding wizard.
 
+### CLI 0.1.13: ACP expansion and F12 share page
+
+- **14-application ACP catalog.** Kimi Code (`kimi`), Qoder CLI (`qoder`),
+  CodeBuddy Code (`codebuddy`), ZCode (`zcode`), and Oh My Pi (`omp`) join the
+  built-in catalog. Qoder regional (`qodercn`, `qoderclicn`), CodeBuddy
+  (`cbc`), and Cursor (`cursor-agent`) aliases dispatch and use the fixed TUI
+  window by default; `tokimeki acp list [--detect]` reports them.
+- **F12 share page.** When a TokiAPI share artifact exists, the main menu shows
+  the real share URL and `q` opens an in-banner share page with the QR of the
+  web URL plus the web/attach URLs. Narrow or short terminals get a
+  minimum-column/row hint instead of a broken QR; `shareProvider=none` keeps
+  the previous menu unchanged.
+
 ### v1.8.2: zero-config host, `login`, `host`, and default share output
 
 The `0.1.12` CLI adds:
@@ -392,20 +405,20 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 
 ## Status
 
-`0.1.12` — current release. It includes the v1.2 hosted-auth work
+`0.1.13` — current release. It includes the v1.2 hosted-auth work
 (Host/Session JWT, passcode, share-link and web-viewer integration), the
 v1.4 CLI onboarding path/ACP catalog/F12 menu/no-JWT site, the v1.5 agent
 skill plus the independent `@limccn/tokimeki-dsh` plugin, the 0.1.7 security
 hardening, the v1.7 hardening (opt-in slow-P2P fallback/send pacing, relay
 per-IP edge limits, opaque-token/passcode lockouts, bounded CLI 429 retries),
 the v1.8 fixed-grid live resize (`display-size` + `display.resize`), the
-post-0.1.9 F12 update, and the config-v1/zero-config surface (anonymous-first
-host, `tokimeki login`, `tokimeki relay`, `tokimeki host`, `--passcode`,
-default TTY share URL/QR, version 1 envelopes, and agent/harness help).
-Install from
+post-0.1.9 F12 update, the 0.1.13 ACP expansion and F12 TokiAPI share page,
+and the config-v1/zero-config surface (anonymous-first host, `tokimeki login`,
+`tokimeki relay`, `tokimeki host`, `--passcode`, default TTY share URL/QR,
+version 1 envelopes, and agent/harness help). Install from
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) (also mirrored to
 GitHub Packages; see [docs/release.md](docs/release.md)) or read the
-[v0.1.12 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.12).
+[v0.1.13 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.13).
 P2P direct is best-effort; TURN or the Worker relay is the reliable fallback.
 See [CHANGELOG.md](CHANGELOG.md) and [`CLAUDE.md`](CLAUDE.md) for known
 limitations and the v1.1 feature history.
