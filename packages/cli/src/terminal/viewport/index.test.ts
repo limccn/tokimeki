@@ -289,6 +289,76 @@ describe("LocalViewport local menu and banner log page", () => {
     }
   });
 
+  it("renders the share page and returns to the menu without forwarding input", () => {
+    const mirror = new TerminalMirror({ cols: 20, rows: 5, scrollback: 5 });
+    const tracker = new ModeTracker();
+    const { stream, text } = createStream();
+    const sent: string[] = [];
+    const viewport = new LocalViewport({
+      mirror,
+      tracker,
+      stdout: stream,
+      logViewRows: 0,
+      status: {
+        role: "host",
+        session: "demo",
+        relayState: "ready",
+        viewers: 0,
+        transport: "relay",
+      },
+      menu: {
+        key: "f12",
+        role: "host",
+        getModel: () =>
+          model([
+            { id: "status", label: "Refresh" },
+            { id: "share-qr", label: "Show share QR / URL" },
+          ]),
+        onAction: () => {},
+        copyText: "{}",
+        sharePage: {
+          lines: ({ innerWidth, maxRows }) => [
+            "TOKIMEKI SHARE",
+            "web: https://tokiapi.app/#t-code123",
+            `inner=${innerWidth} max=${maxRows}`,
+            "q/Esc back",
+          ],
+        },
+      },
+      onInput: (data) => sent.push(new TextDecoder().decode(data)),
+    });
+    try {
+      viewport.start();
+      viewport.handleInput(Buffer.from(F12));
+      expect(text()).toContain("TOKIMEKI CONNECTION");
+      viewport.handleInput(Buffer.from("q"));
+      expect(text()).toContain("TOKIMEKI SHARE");
+      expect(text()).toContain("web: https://tokiapi.app/#t-code123");
+      // 100x30 local stream -> menuInnerWidth 96, maxRows 28.
+      expect(text()).toContain("inner=96 max=28");
+
+      viewport.handleInput(Buffer.from("x"));
+      expect(sent).toEqual([]);
+
+      const beforeBack = text().length;
+      viewport.handleInput(Buffer.from("\x1b"));
+      expect(text().slice(beforeBack)).toContain("TOKIMEKI CONNECTION");
+
+      // The menu item opens the same page.
+      const beforeItem = text().length;
+      viewport.handleInput(Buffer.from("2"));
+      expect(text().slice(beforeItem)).toContain("TOKIMEKI SHARE");
+
+      viewport.handleInput(Buffer.from("q"));
+      viewport.handleInput(Buffer.from(F12));
+      viewport.handleInput(Buffer.from("z"));
+      expect(sent).toEqual(["z"]);
+    } finally {
+      viewport.restoreSync();
+      mirror.dispose();
+    }
+  });
+
   it("ignores resize results after the banner is closed", () => {
     const mirror = new TerminalMirror({ cols: 20, rows: 5, scrollback: 5 });
     const tracker = new ModeTracker();

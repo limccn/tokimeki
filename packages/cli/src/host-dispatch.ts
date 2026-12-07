@@ -6,7 +6,7 @@
  * dispatch decision.
  */
 
-import { ACP_COMMANDS } from "./acp/catalog.js";
+import { ACP_DISPATCH_NAMES } from "./acp/catalog.js";
 import { commandBasename } from "./window-policy.js";
 
 export type HostDispatch =
@@ -20,9 +20,7 @@ export type HostDispatch =
   | { readonly kind: "run"; readonly command: string; readonly args: readonly string[] }
   | { readonly kind: "usage"; readonly message: string };
 
-const ACP_COMMAND_SET: ReadonlySet<string> = new Set(
-  ACP_COMMANDS.map((name) => name.toLowerCase()),
-);
+const ACP_COMMAND_SET: ReadonlySet<string> = new Set(ACP_DISPATCH_NAMES);
 
 const GLOBAL_FLAG_HINT =
   'global flags must precede "host" (for example: tokimeki --config <file> host claude; tokimeki --daemon host claude)';
@@ -82,6 +80,11 @@ export function formatHostHelp(): string {
     "  tokimeki host claude [args]   host Claude Code",
     "  tokimeki host pi [args]       host pi",
     "  tokimeki host codex [args]    host a built-in ACP command",
+    "  tokimeki host kimi [args]     host Kimi Code",
+    "  tokimeki host qoder [args]    host Qoder CLI (aliases: qodercn, qoderclicn)",
+    "  tokimeki host codebuddy [args]  host CodeBuddy Code (alias: cbc)",
+    "  tokimeki host zcode [args]    host ZCode",
+    "  tokimeki host omp [args]      host Oh My Pi",
     "  tokimeki host htop [args]     host any command (run semantics)",
     "  tokimeki host -- bash         explicit run separator",
     "",

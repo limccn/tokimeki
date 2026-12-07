@@ -207,11 +207,47 @@ describe("tokimeki CLI wiring", () => {
   it("rejects unknown subcommands unless they are allow-listed", async () => {
     const runHost = makeRunHost();
     const { deps, stderr } = harness({}, { runHost });
-    const code = await main(["node", "tokimeki", "omp"], deps);
+    const code = await main(["node", "tokimeki", "htop"], deps);
     expect(code).toBe(1);
     expect(runHost).not.toHaveBeenCalled();
-    expect(stderr()).toContain("unknown command: omp");
+    expect(stderr()).toContain("unknown command: htop");
     expect(stderr()).toContain("TOKIMEKI_WINDOW_TUI");
+  });
+
+  it("dispatches the expanded default catalog, including aliases", async () => {
+    const commands = [
+      "kimi",
+      "qoder",
+      "qodercn",
+      "qoderclicn",
+      "codebuddy",
+      "cbc",
+      "zcode",
+      "omp",
+      "opencode",
+    ];
+    for (const command of commands) {
+      const runHost = makeRunHost();
+      const { deps } = harness(hostEnv, { runHost });
+      expect(await main(["node", "tokimeki", command, "--flag"], deps)).toBe(0);
+      expect(runHost).toHaveBeenCalledTimes(1);
+      expect(runHost.mock.calls[0]?.[1]).toBe(command);
+      expect(runHost.mock.calls[0]?.[2]).toEqual(["--flag"]);
+      expect(runHost.mock.calls[0]?.[3]).toBe("custom");
+    }
+  });
+
+  it("runs expanded default catalog help locally without relay configuration", async () => {
+    for (const command of ["kimi", "qoder", "cbc"]) {
+      for (const flag of ["--help", "--version"]) {
+        const runLocal = vi.fn(async (): Promise<number> => 0);
+        const runHost = makeRunHost();
+        const { deps } = harness({}, { runLocal, runHost });
+        expect(await main(["node", "tokimeki", command, flag], deps)).toBe(0);
+        expect(runLocal).toHaveBeenCalledWith(command, [flag], {}, "linux");
+        expect(runHost).not.toHaveBeenCalled();
+      }
+    }
   });
 
   it("keeps known commands ahead of the dynamic TUI allow-list", async () => {

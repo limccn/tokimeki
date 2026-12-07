@@ -157,8 +157,9 @@ assets/              README icon
 ## CLI notes
 
 - `cli.ts` wires `claude`, `pi`, `run -- <cmd>`, `host` (first-argument
-  dispatcher: no args = claude, unknown/`--` = run), the 9-command ACP
-  allow-list (`acp list [--detect]`), `login` (host token only; whoami +
+  dispatcher: no args = claude, unknown/`--` = run), the 14-application ACP
+  allow-list plus aliases (`acp list [--detect]`; `cursor-agent`,
+  `qodercn`/`qoderclicn`, and `cbc` dispatch too), `login` (host token only; whoami +
   credentials/relay.json), `relay list|current|use|refresh|remove|import|purge`,
   `attach` (`--listen`; optional share URL/`TOKIMEKI_ATTACH_URL`), `doctor`,
   and `history`/`config purge`; top-level
@@ -203,10 +204,13 @@ assets/              README icon
   (`TOKIMEKI_LISTENER_SNAPSHOT_MS`, default 1000 ms) that never pauses the PTY.
 - `terminal/viewport/`: rectangular fixed-grid viewport above the status bar
   (no corner/L-shaped log area), F12 connection menu, in-banner paged debug log
-  page (`d`, PgUp/PgDn), and the F12 key router (`menu.ts`, `log-ring.ts`).
-  F11 is ordinary input while the banner is closed and is consumed while the
-  menu/log page/size page is open. `TOKIMEKI_LOG_VIEW_ROWS` replaces the
-  deprecated `TOKIMEKI_LOG_PANEL_ROWS` as the ring/page capacity.
+  page (`d`, PgUp/PgDn), in-banner share QR/URL page (`q`, only when a TokiAPI
+  `ShareArtifact` exists; host-session builds it via
+  `host/share-output.ts#formatSharePageLines`), and the F12 key router
+  (`menu.ts`, `log-ring.ts`). F11 is ordinary input while the banner is closed
+  and is consumed while the menu/log/share/size page is open.
+  `TOKIMEKI_LOG_VIEW_ROWS` replaces the deprecated `TOKIMEKI_LOG_PANEL_ROWS`
+  as the ring/page capacity.
 - Persistence exception: `persist.ts` may write config/history only on an
   explicit wizard/menu save; `config-v1/store.ts` may write credentials/
   relay.json only from `login`, `relay`, or an explicit wizard save. Writer

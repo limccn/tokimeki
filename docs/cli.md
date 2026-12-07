@@ -22,7 +22,7 @@ uses `node-pty` and `node-datachannel` native modules.
 |---|---|
 | `tokimeki claude [args...]` | Host the `claude` CLI in a PTY |
 | `tokimeki pi [args...]` | Host the `pi` CLI in a PTY |
-| `tokimeki codex\|gemini\|cursor\|aider\|opencode\|goose\|amp [args...]` | Host a catalog ACP command (v1.4; allow-listed by default) |
+| `tokimeki codex\|gemini\|cursor\|aider\|opencode\|goose\|amp\|kimi\|qoder\|codebuddy\|zcode\|omp [args...]` | Host a catalog ACP command (v1.4; allow-listed by default); `cursor-agent`, `qodercn`, `qoderclicn`, and `cbc` are aliases |
 | `tokimeki run -- <cmd...>` | Host any command in a PTY (`--` protects flags) |
 | `tokimeki host [command] [args...]` | Host by first argument; no args = claude, unknown/`--` = run |
 | `tokimeki login` | Authenticate a host token and save one `~/.tokimeki/credentials` line |
@@ -71,9 +71,11 @@ hosted `claude`/`pi`/`host <cmd>` command belong to that TUI;
   never writes a session token or parses JWT expiry. A token already saved in
   config.json is not reused silently; run login to re-authenticate.
 - `tokimeki host` dispatch: no args = claude; `claude`/`pi`/built-in ACP/
-  `TOKIMEKI_WINDOW_TUI` entries host directly; `run -- <cmd>` and unknown/`--`
-  use run semantics. Leading flags after `host` are a usage error; put global
-  flags first (`tokimeki --daemon host claude`).
+  `TOKIMEKI_WINDOW_TUI` entries host directly; ACP aliases (`cursor-agent`,
+  `qodercn`, `qoderclicn`, `cbc`) dispatch like their catalog command;
+  `run -- <cmd>` and unknown/`--` use run semantics. Leading flags after
+  `host` are a usage error; put global flags first
+  (`tokimeki --daemon host claude`).
 - `tokimeki --help` is the agent/harness contract: stdout vs stderr, daemon
   events (`tokimeki-event: ` JSON v1), exit codes 0/1/2, config precedence, and
   examples. `tokimeki host --help`, `attach --help`, `login --help`, and
@@ -109,7 +111,11 @@ hosted `claude`/`pi`/`host <cmd>` command belong to that TUI;
   or the doctor report. Do not merge stdout/stderr when parsing events. Events
   are not suppressed by `TOKIMEKI_LOG_LEVEL=silent` or the local viewport.
 - Exit codes: `0` success, `1` runtime/connection, `2` configuration.
-- `tokimeki acp list --detect` reports only “a same-named executable exists in
+- `tokimeki acp list` shows the 14 catalog applications in stable order and
+  prints the default `TOKIMEKI_WINDOW_TUI` dispatch names, including aliases
+  (`cursor=cursor-agent; qoder=qoderclicn,qodercn; codebuddy=cbc`) in the
+  non-detect output.
+  `tokimeki acp list --detect` reports only “a same-named executable exists in
   PATH”; it never executes detected binaries, never edits `TOKIMEKI_WINDOW_TUI`,
   and never auto-hosts.
 
@@ -250,9 +256,23 @@ truncated to the banner width without wrapping. The page exists only when
 `TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS > 0`; otherwise the item
 is absent and `d` does nothing in the menu.
 
+When the host has a TokiAPI share artifact (`shareProvider=tokiapi` and an
+invite was created), the main menu also shows the real share URL and a
+`Show share QR / URL` item. Press `q` to open the in-banner share page: it
+shows the web URL, the attach page URL when present, and the same terminal QR
+as the startup banner. Press `q` or Esc to return to the connection menu;
+F12/Ctrl-] closes the whole banner. The QR is never wrapped: on a terminal too
+narrow or too short it is replaced by a `terminal too narrow/short for QR`
+hint with the URLs. `shareProvider=none` or a failed invite keeps the old menu
+without share lines or the `q` shortcut. The share page is local-only; the URL
+is a capability secret and is never logged, written, or sent to the relay. If a
+passcode is required, the footer says it must be shared separately and never
+shows the value.
+
 **F11 is not a local shortcut.** With the banner closed, F11 bytes are
 forwarded to the hosted program like any other input. With the menu, log page,
-or size page open, F11 is consumed and does not switch pages or reach the PTY.
+share page, or size page open, F11 is consumed and does not switch pages or
+reach the PTY.
 
 Viewers/listeners get status, show/hide token, copy viewer config,
 reconnect/resync, disconnect (local only), and the same debug log page in debug
@@ -274,8 +294,10 @@ externally supplied credential.
 
 ### Fixed TUI window
 
-For commands listed in `TOKIMEKI_WINDOW_TUI` (default: the 9 ACP commands
-`claude,pi,codex,gemini,cursor,aider,opencode,goose,amp`), the host creates one
+For commands listed in `TOKIMEKI_WINDOW_TUI` (default: the 14 ACP applications
+plus aliases,
+`claude,pi,codex,gemini,cursor,cursor-agent,aider,opencode,goose,amp,kimi,qoder,qoderclicn,qodercn,codebuddy,cbc,zcode,omp`),
+the host creates one
 session-level logical grid (`TOKIMEKI_WINDOW_SIZE`, default `120x40`). Viewer
 `resize` messages and local terminal resizes no longer change the hosted PTY;
 the TUI is not laid out again when someone attaches. The F12 host menu can
@@ -360,9 +382,9 @@ after `npm run build`.
 `TOKIMEKI_WINDOW_TUI` is also the dynamic subcommand allow-list:
 
 ```bash
-export TOKIMEKI_WINDOW_TUI=claude,pi,omp
-tokimeki omp
-# equivalent: tokimeki run -- omp
+export TOKIMEKI_WINDOW_TUI=claude,pi,htop
+tokimeki htop
+# equivalent: tokimeki run -- htop
 ```
 
 Matching is by executable basename (case-insensitive; Windows `.exe/.cmd`
@@ -389,7 +411,7 @@ Useful host variables:
 | `TOKIMEKI_RESIZE_POLICY` | `latest` | `latest`, `min`, or `pinned`; ignored when the fixed TUI window is active |
 | `TOKIMEKI_PTY_SIZE` | — | `<cols>x<rows>`; overrides `TOKIMEKI_WINDOW_SIZE` when set |
 | `TOKIMEKI_WINDOW` | `tui` | `tui`: use `TOKIMEKI_WINDOW_TUI`; `on`: every host command; `off`: legacy raw/resize behavior |
-| `TOKIMEKI_WINDOW_TUI` | 9 ACP commands | Comma-separated command basenames that use the fixed TUI window and dynamic dispatch (`claude,pi,codex,gemini,cursor,aider,opencode,goose,amp` by default); an explicit list replaces the default |
+| `TOKIMEKI_WINDOW_TUI` | 14 ACP applications + aliases | Comma-separated command basenames that use the fixed TUI window and dynamic dispatch (`claude,pi,codex,gemini,cursor,cursor-agent,aider,opencode,goose,amp,kimi,qoder,qoderclicn,qodercn,codebuddy,cbc,zcode,omp` by default); an explicit list replaces the default |
 | `TOKIMEKI_WINDOW_SIZE` | `120x40` | Fixed logical TUI window; viewers cannot change it; the F12 host menu can resize it for the session |
 | `TOKIMEKI_LOG_VIEW_ROWS` | `200` | Debug log-ring capacity for the F12 banner log page (max 2000; `0` disables the page) |
 | `TOKIMEKI_LOG_PANEL_ROWS` | — | **Deprecated.** Parsed only as a fallback capacity when `TOKIMEKI_LOG_VIEW_ROWS` is unset; no longer affects layout (v1.4) |
@@ -672,7 +694,7 @@ boundary. Legacy/non-TTY sessions keep the existing stderr behavior.
 | Fixed window resize shows “relay does not support display-size” | Upgrade/redeploy the relay first; the CLI never falls back to the old per-client gate. The PTY is left unchanged |
 | A viewer/listener closes with 4000 `slow_consumer` after a fixed resize | It did not advertise `display.resize = 1` (old CLI or a web viewer that has not opted in). Old CLIs exit 1 and must be upgraded/restarted; the web viewer re-attaches on the new welcome grid |
 | A host restart with a new fixed size closes old clients | Expected: the relay compares the repair size against the last announced grid. Same-size reconnects evict nobody |
-| `tokimeki omp` says unknown command | Add `omp` to `TOKIMEKI_WINDOW_TUI` or use `tokimeki run -- omp` |
+| `tokimeki htop` says unknown command | Add `htop` to `TOKIMEKI_WINDOW_TUI` or use `tokimeki run -- htop` |
 | P2P never opens | Corporate UDP firewall; try TURN or `TOKIMEKI_P2P=off` |
 | Tunnel never activates | Both ends need `TOKIMEKI_TUNNEL=auto`, P2P enabled, and the same key mode (`TOKIMEKI_TUNNEL_SECRET` present on both or absent on both) |
 | Tunnel falls back to relay | Check debug logs for `tunnel unavailable`; a wrong shared secret, high loss, or oversized frames cause fallback |

@@ -18,10 +18,19 @@ describe("window policy", () => {
       "codex",
       "gemini",
       "cursor",
+      "cursor-agent",
       "aider",
       "opencode",
       "goose",
       "amp",
+      "kimi",
+      "qoder",
+      "qoderclicn",
+      "qodercn",
+      "codebuddy",
+      "cbc",
+      "zcode",
+      "omp",
     ]);
     expect([...parseTuiCommandList("")]).toEqual([]);
     expect([...parseTuiCommandList(" omp, OMP ,, pi.exe ")]).toEqual(["omp", "pi"]);
@@ -38,5 +47,21 @@ describe("window policy", () => {
     expect(resolveWindowMode({ mode: "off", tuiCommands, command: "omp", platform: "linux" })).toBe(
       "off",
     );
+  });
+
+  it("uses the default dispatch list for new commands and regional aliases", () => {
+    const tuiCommands = parseTuiCommandList(undefined);
+    const commands = ["kimi", "qoder", "qodercn", "qoderclicn", "codebuddy", "cbc", "zcode", "omp"];
+    for (const command of commands) {
+      expect(resolveWindowMode({ mode: "tui", tuiCommands, command })).toBe("on");
+    }
+    expect(
+      resolveWindowMode({
+        mode: "tui",
+        tuiCommands,
+        command: "C:\\Tools\\CBC.EXE",
+        platform: "win32",
+      }),
+    ).toBe("on");
   });
 });

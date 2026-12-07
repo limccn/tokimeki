@@ -4,6 +4,7 @@ import {
   type MenuAction,
   MenuController,
   type MenuLogPageProvider,
+  type MenuSharePageProvider,
   type ResizeEditorOptions,
 } from "./menu.js";
 
@@ -19,12 +20,29 @@ function logProvider(lines: string[]): MenuLogPageProvider {
   };
 }
 
+function shareProvider(
+  contexts?: Array<{ innerWidth: number; maxRows: number }>,
+): MenuSharePageProvider {
+  return {
+    lines: (context) => {
+      contexts?.push(context);
+      return [
+        "TOKIMEKI SHARE",
+        "web: https://tokiapi.app/#t-code123",
+        `inner=${context.innerWidth} max=${context.maxRows}`,
+        "q/Esc back",
+      ];
+    },
+  };
+}
+
 function controller(
   options: {
     key?: "f12" | "ctrl-]";
     menuEnabled?: boolean;
     resize?: ResizeEditorOptions;
     logPage?: MenuLogPageProvider;
+    sharePage?: MenuSharePageProvider;
   } = {},
 ) {
   const actions: MenuAction[] = [];
@@ -35,6 +53,7 @@ function controller(
     { id: "copy-config", label: "Copy config" },
     { id: "resize", label: "Resize" },
     ...(options.logPage === undefined ? [] : [{ id: "debug-log", label: "Debug log" }]),
+    ...(options.sharePage === undefined ? [] : [{ id: "share-qr", label: "Show share QR / URL" }]),
   ];
   const model = new MenuController({
     key: options.key ?? "f12",
@@ -50,6 +69,7 @@ function controller(
     onAction: (action) => actions.push(action),
     ...(options.resize === undefined ? {} : { resize: options.resize }),
     ...(options.logPage === undefined ? {} : { logPage: options.logPage }),
+    ...(options.sharePage === undefined ? {} : { sharePage: options.sharePage }),
   });
   return { model, actions, reveals };
 }
@@ -365,5 +385,85 @@ describe("MenuController", () => {
     expect(decoder.decode(result.remaining)).toBe("");
     expect(actions).toEqual([]);
     expect(model.viewingLog).toBe(true);
+  });
+
+  it("opens the share page from q and returns with q/Q, consuming input", () => {
+    const contexts: Array<{ innerWidth: number; maxRows: number }> = [];
+    const { model, actions } = controller({ sharePage: shareProvider(contexts) });
+    model.handle(Buffer.from("\x1b[24~"));
+    const menu = model.lines(LOCAL);
+    expect(menu.join("\n")).toContain("q share");
+    expect(menu.join("\n")).toContain("Show share QR / URL");
+    const shareItem = menu.find((line) => line.includes("Show share QR / URL"));
+    expect(shareItem?.endsWith("q")).toBe(true);
+
+    const opened = model.handle(Buffer.from("q"));
+    expect(decoder.decode(opened.remaining)).toBe("");
+    expect(opened.open).toBe(true);
+    expect(model.viewingShare).toBe(true);
+    const page = model.lines(LOCAL);
+    expect(page.join("\n")).toContain("TOKIMEKI SHARE");
+    // LOCAL 100x30 -> inner 96, maxRows 28.
+    expect(page).toContain("inner=96 max=28");
+    expect(contexts.at(-1)).toEqual({ innerWidth: 96, maxRows: 28 });
+
+    const consumed = model.handle(Buffer.from("cd1d\x1b[5~"));
+    expect(decoder.decode(consumed.remaining)).toBe("");
+    expect(actions).toEqual([]);
+    expect(model.viewingShare).toBe(true);
+
+    model.handle(Buffer.from("Q"));
+    expect(model.viewingShare).toBe(false);
+    expect(model.lines(LOCAL).join("\n")).toContain("TOKIMEKI CONNECTION");
+  });
+
+  it("returns from the share page to the menu with Esc", () => {
+    const { model } = controller({ sharePage: shareProvider() });
+    model.handle(Buffer.from("\x1b[24~"));
+    model.handle(Buffer.from("q"));
+    const back = model.handle(Buffer.from("\x1b"));
+    expect(back.open).toBe(true);
+    expect(model.viewingShare).toBe(false);
+    expect(model.lines(LOCAL).join("\n")).toContain("TOKIMEKI CONNECTION");
+  });
+
+  it("closes the whole banner with F12 from the share page", () => {
+    const { model } = controller({ sharePage: shareProvider() });
+    model.handle(Buffer.from("\x1b[24~"));
+    model.handle(Buffer.from("q"));
+    expect(model.viewingShare).toBe(true);
+    const closed = model.handle(Buffer.from("\x1b[24~"));
+    expect(closed.open).toBe(false);
+    expect(model.viewingShare).toBe(false);
+  });
+
+  it("closes the share page banner with the ctrl-] trigger", () => {
+    const { model } = controller({ key: "ctrl-]", sharePage: shareProvider() });
+    model.handle(Buffer.from([0x1d]));
+    model.handle(Buffer.from("q"));
+    expect(model.viewingShare).toBe(true);
+    const closed = model.handle(Buffer.from([0x1d]));
+    expect(closed.open).toBe(false);
+    expect(model.viewingShare).toBe(false);
+  });
+
+  it("opens the share page from the share-qr menu item", () => {
+    const { model } = controller({ sharePage: shareProvider() });
+    model.handle(Buffer.from("\x1b[24~"));
+    // status, show-token, copy-config, resize, share-qr
+    model.handle(Buffer.from("5"));
+    expect(model.viewingShare).toBe(true);
+    expect(model.lines(LOCAL).join("\n")).toContain("TOKIMEKI SHARE");
+  });
+
+  it("does nothing on q and shows no q hint without a share provider", () => {
+    const { model } = controller();
+    model.handle(Buffer.from("\x1b[24~"));
+    const menu = model.lines(LOCAL).join("\n");
+    expect(menu).not.toContain("q share");
+    expect(menu).not.toContain("Show share QR / URL");
+    model.handle(Buffer.from("q"));
+    expect(model.viewingShare).toBe(false);
+    expect(model.lines(LOCAL).join("\n")).toContain("TOKIMEKI CONNECTION");
   });
 });

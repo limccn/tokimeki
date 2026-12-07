@@ -36,10 +36,12 @@ tokimeki 让一台机器**托管**终端程序，另一台机器**接入**同一
 - **P2P 韧性**：DataChannel 分片、P2P 直发快照并回退 relay、ICE 自动刷新、
   TURN provider 一次重试。
 - **任意 TUI 命令**：把可执行文件名加入 `TOKIMEKI_WINDOW_TUI`，即可
-  `tokimeki <命令>`（例如 `TOKIMEKI_WINDOW_TUI=claude,pi,omp` 后运行
-  `tokimeki omp`）。不在列表内的未知命令会被拒绝，避免误启动。
+  `tokimeki <命令>`（例如 `TOKIMEKI_WINDOW_TUI=claude,pi,htop` 后运行
+  `tokimeki htop`）。不在列表内的未知命令会被拒绝，避免误启动。
 - **随时重新分享**：在 host 视口内按 F12 可重新打开 viewer config（banner
   滚走后仍可取回），按 `c` 复制完整 JSON；viewer 用 `TOKIMEKI_CONFIG` 接收。
+  TokiAPI 分享可用时，F12 主菜单显示真实分享 URL，按 `q` 打开 banner 内的
+  二维码/URL 分享页，再按 `q`/Esc 返回。
 
 ## 工作方式
 

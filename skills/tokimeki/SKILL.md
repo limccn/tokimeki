@@ -6,7 +6,8 @@ description: Share or attach a live TUI/PTY session with the tokimeki CLI; use f
 # tokimeki
 
 tokimeki shares a live terminal program (Claude Code, pi, Codex, Gemini, Cursor,
-Aider, OpenCode, Goose, Amp, or any command) from a host machine to viewers,
+Aider, OpenCode, Goose, Amp, Kimi Code, Qoder CLI, CodeBuddy Code, ZCode,
+Oh My Pi, or any command) from a host machine to viewers,
 or attaches this machine as a viewer/listener. Transports are WebRTC P2P,
 TURN, or a Cloudflare relay fallback. The CLI is `@limccn/tokimeki` (bin
 `tokimeki`).
@@ -148,6 +149,11 @@ tokimeki claude
 tokimeki pi
 tokimeki run -- <command>
 tokimeki codex            # ACP allow-list, requires tokimeki >= 0.1.5
+tokimeki kimi             # Kimi Code (newer CLI)
+tokimeki qoder            # Qoder CLI; qodercn/qoderclicn aliases (newer CLI)
+tokimeki codebuddy        # CodeBuddy Code; cbc alias (newer CLI)
+tokimeki zcode            # ZCode (newer CLI)
+tokimeki omp              # Oh My Pi (newer CLI)
 tokimeki host             # same as tokimeki claude (newer CLI)
 tokimeki host claude
 tokimeki host -- bash     # explicit run separator
@@ -157,11 +163,14 @@ tokimeki relay use <alias-or-namespace>
 ```
 
 `tokimeki host` dispatches by its first argument: no args = claude,
-claude/pi/built-in ACP/`TOKIMEKI_WINDOW_TUI` entries host directly, unknown
+claude/pi/built-in ACP/`TOKIMEKI_WINDOW_TUI` entries host directly, ACP aliases
+(`cursor-agent`, `qodercn`, `qoderclicn`, `cbc`) dispatch like their catalog
+command, unknown
 commands and `-- <cmd>` use run semantics. Global flags (`--daemon`,
 `--interactive`, `--config`, `--passcode`) must precede `host`. Confirm the
 installed CLI supports the command with `tokimeki --version` /
-`tokimeki --help`.
+`tokimeki --help`; an older CLI can still host the binary with
+`tokimeki run -- <command>`.
 
 On tokimeki >= 0.1.12, `tokimeki login` writes one line to
 `~/.tokimeki/credentials` and marks it active in `~/.tokimeki/relay.json`.
@@ -199,8 +208,11 @@ URL, and a terminal QR to **stderr**, then waits for Enter. There is no
 - The QR/share URL is a capability secret; never paste it into chat, logs, or a
   ticket. Share it only with the intended viewer, on a channel the user chose.
 - The passcode is never embedded. Share it separately.
-- There is no F12 QR page and no standalone `tokimeki share` command. F12 can
-  copy the share web URL when one exists.
+- On the first CLI release after 0.1.12, when a TokiAPI share URL exists, the
+  F12 main menu shows the real share URL and `q` opens an in-banner share page
+  with the web URL, attach page URL, and QR. Press `q`/Esc to return; F12/Ctrl-]
+  closes the banner. There is still no standalone `tokimeki share` command.
+  0.1.12 and earlier have no F12 QR page; F12 can only copy the share web URL.
 - Tokimeki 0.1.11 used opt-in `--qr`/`--show-qr` with a stderr
   `[tokimeki] share URL:` line; 0.1.10 and older have no share switch. Do not
   assume that line exists on 0.1.12.
@@ -236,8 +248,11 @@ URL, and a terminal QR to **stderr**, then waits for Enter. There is no
   portrait, `l` 120x18 phone landscape on 0.1.11+. 0.1.10 used `m` 40x80 and
   had no `l`; check `tokimeki --version` before naming them.
 - On tokimeki >= 0.1.10, `d` opens a paged debug log (PgUp/PgDn, Esc back) when
-  `TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS>0`. F11 is ordinary
-  input while the banner is closed and is consumed while a menu/page is open.
+  `TOKIMEKI_LOG_LEVEL=debug` and `TOKIMEKI_LOG_VIEW_ROWS>0`. On the first CLI
+  release after 0.1.12, `q` opens the share QR/URL page when a TokiAPI share
+  artifact exists (`q`/Esc back; absent artifact means no `q` page). F11 is
+  ordinary input while the banner is closed and is consumed while a menu/page
+  is open.
 - A host resize evicts connected clients that did not advertise
   `display.resize` with relay close 4000 (`slow_consumer`, reason
   `display_size`); tell the user to upgrade/restart those clients.

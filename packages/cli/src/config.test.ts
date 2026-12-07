@@ -141,10 +141,19 @@ describe("loadHostConfig", () => {
       "codex",
       "gemini",
       "cursor",
+      "cursor-agent",
       "aider",
       "opencode",
       "goose",
       "amp",
+      "kimi",
+      "qoder",
+      "qoderclicn",
+      "qodercn",
+      "codebuddy",
+      "cbc",
+      "zcode",
+      "omp",
     ]);
     expect(config.logViewRows).toBe(DEFAULT_LOG_VIEW_ROWS);
     expect(config.shareProvider).toBe("none");

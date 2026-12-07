@@ -1,11 +1,12 @@
 /**
  * Local F12 connection-menu controller (v1.4-D; v1.9 banner log page).
  *
- * Keys are consumed locally while the menu, its log page, or the resize editor
- * is open and never reach the hosted PTY; bytes typed before the opening
- * trigger in the same chunk are forwarded. F11 is no longer a local shortcut:
- * while the banner is closed its bytes pass through to the hosted program, and
- * while the banner is open it is consumed without switching pages.
+ * Keys are consumed locally while the menu, its log/share page, or the resize
+ * editor is open and never reach the hosted PTY; bytes typed before the
+ * opening trigger in the same chunk are forwarded. F11 is no longer a local
+ * shortcut: while the banner is closed its bytes pass through to the hosted
+ * program, and while the banner is open it is consumed without switching
+ * pages.
  */
 
 import type { ActiveInviteKey } from "../../invite.js";
@@ -58,6 +59,19 @@ export interface MenuLogPageProvider {
   lines(count: number, offset: number): readonly string[];
 }
 
+/** Layout context handed to the F12 share page provider. */
+export interface MenuSharePageContext {
+  /** Banner inner text width (`menuInnerWidth(localCols)`). */
+  readonly innerWidth: number;
+  /** Rows the banner can render (`local.rows - 2`). */
+  readonly maxRows: number;
+}
+
+/** Local-only share page content (capability secret; never logged/persisted). */
+export interface MenuSharePageProvider {
+  lines(context: MenuSharePageContext): readonly string[];
+}
+
 export interface MenuControllerOptions {
   readonly key: ActiveInviteKey;
   /** False keeps F12/Ctrl-] as ordinary TUI input. */
@@ -67,6 +81,8 @@ export interface MenuControllerOptions {
   readonly resize?: ResizeEditorOptions;
   /** Debug log page; without it `d` and the log item do nothing. */
   readonly logPage?: MenuLogPageProvider;
+  /** Share QR/URL page; without it `q` and the share item do nothing. */
+  readonly sharePage?: MenuSharePageProvider;
 }
 
 export interface MenuKeyResult {
@@ -86,8 +102,10 @@ const LOWER_C = 0x63;
 const LOWER_D = 0x64;
 const LOWER_L = 0x6c;
 const LOWER_M = 0x6d;
+const LOWER_Q = 0x71;
 const LOWER_S = 0x73;
 const UPPER_C = 0x43;
+const UPPER_Q = 0x51;
 const UPPER_S = 0x53;
 const ENTER = 0x0d;
 const NEWLINE = 0x0a;
@@ -208,11 +226,13 @@ export class MenuController {
   readonly #onAction: MenuControllerOptions["onAction"];
   readonly #resize: ResizeEditorOptions | null;
   readonly #logPageProvider: MenuLogPageProvider | null;
+  readonly #sharePageProvider: MenuSharePageProvider | null;
   #buffer: Uint8Array = new Uint8Array(0);
   #open = false;
   #revealToken = false;
   #editor: { cols: number; rows: number } | null = null;
   #logPage = false;
+  #sharePage = false;
   #logOffset = 0;
   #local: TerminalSize = DEFAULT_LOCAL;
 
@@ -223,6 +243,7 @@ export class MenuController {
     this.#onAction = options.onAction;
     this.#resize = options.resize ?? null;
     this.#logPageProvider = options.logPage ?? null;
+    this.#sharePageProvider = options.sharePage ?? null;
   }
 
   get open(): boolean {
@@ -241,6 +262,10 @@ export class MenuController {
     return this.#logPage;
   }
 
+  get viewingShare(): boolean {
+    return this.#sharePage;
+  }
+
   get hasPending(): boolean {
     return this.#buffer.byteLength > 0;
   }
@@ -252,20 +277,22 @@ export class MenuController {
     return pending;
   }
 
-  /** Lines for the current overlay (menu, log page, or resize editor). */
+  /** Lines for the current overlay (menu, log page, share page, or editor). */
   lines(local?: TerminalSize): readonly string[] {
     if (local !== undefined) this.#setLocal(local);
     if (this.#logPage) return this.#logPageLines();
+    if (this.#sharePage) return this.#sharePageLines();
     if (this.#editor !== null) return this.#editorLines();
     const model = this.#getModel({ revealToken: this.#revealToken });
     const lines = [model.title, "", ...model.lines, ""];
     const inner = menuInnerWidth(this.#local.cols);
     model.items.forEach((item, index) => {
       const entry = `  ${index + 1}. ${item.label}`;
-      // Mirror the mock: the debug log item shows its `d` shortcut at the far
+      // Mirror the mock: shortcut-bearing items show their key at the far
       // right of the banner, when there is room for it.
-      if (item.id === "debug-log" && this.#logPageProvider !== null && entry.length + 2 <= inner) {
-        lines.push(`${entry}${" ".repeat(inner - entry.length - 1)}d`);
+      const hint = this.#itemHint(item.id);
+      if (hint !== null && entry.length + 2 <= inner) {
+        lines.push(`${entry}${" ".repeat(inner - entry.length - 1)}${hint}`);
         return;
       }
       lines.push(entry);
@@ -273,6 +300,7 @@ export class MenuController {
     lines.push("");
     const keys = ["1-9 select", "c copy", "s token"];
     if (this.#logPageProvider !== null) keys.push("d logs");
+    if (this.#sharePageProvider !== null) keys.push("q share");
     keys.push("Esc close");
     lines.push(keys.join("   "));
     return lines;
@@ -382,6 +410,7 @@ export class MenuController {
     this.#revealToken = false;
     this.#editor = null;
     this.#logPage = false;
+    this.#sharePage = false;
     this.#logOffset = 0;
   }
 
@@ -390,6 +419,7 @@ export class MenuController {
     this.#revealToken = false;
     this.#editor = null;
     this.#logPage = false;
+    this.#sharePage = false;
     this.#logOffset = 0;
   }
 
@@ -455,6 +485,21 @@ export class MenuController {
     ];
   }
 
+  #sharePageLines(): readonly string[] {
+    const provider = this.#sharePageProvider;
+    if (provider === null) return [];
+    return provider.lines({
+      innerWidth: menuInnerWidth(this.#local.cols),
+      maxRows: Math.max(1, this.#local.rows - 2),
+    });
+  }
+
+  #itemHint(id: string): string | null {
+    if (id === "debug-log") return this.#logPageProvider === null ? null : "d";
+    if (id === "share-qr") return this.#sharePageProvider === null ? null : "q";
+    return null;
+  }
+
   #truncate(line: string, width: number): string {
     return line.length > width ? line.slice(0, width) : line;
   }
@@ -468,6 +513,13 @@ export class MenuController {
       }
       if (key === "pgup") return this.#scrollLogPage(true);
       if (key === "pgdn") return this.#scrollLogPage(false);
+      return false;
+    }
+    if (this.#sharePage) {
+      if (key === "esc") {
+        this.#sharePage = false;
+        return true;
+      }
       return false;
     }
     if (this.#editor !== null) {
@@ -535,12 +587,27 @@ export class MenuController {
     return true;
   }
 
+  #openSharePage(): boolean {
+    if (this.#sharePageProvider === null) return false;
+    this.#sharePage = true;
+    return true;
+  }
+
   #handleOpenBytes(bytes: Uint8Array): boolean {
     let changed = false;
     for (const byte of bytes) {
       if (!this.#open) return changed;
       if (this.#logPage) {
         // The log page is read-only; plain bytes are consumed.
+        continue;
+      }
+      if (this.#sharePage) {
+        // The share page is modal: q/Q returns to the menu, everything else is
+        // consumed and never reaches the hosted PTY.
+        if (byte === LOWER_Q || byte === UPPER_Q) {
+          this.#sharePage = false;
+          changed = true;
+        }
         continue;
       }
       if (this.#editor !== null) {
@@ -616,6 +683,10 @@ export class MenuController {
         changed = this.#openLogPage() || changed;
         continue;
       }
+      if (byte === LOWER_Q || byte === UPPER_Q) {
+        changed = this.#openSharePage() || changed;
+        continue;
+      }
       if (byte >= 0x31 && byte <= 0x39) {
         const index = byte - 0x31;
         const model = this.#getModel({ revealToken: this.#revealToken });
@@ -637,6 +708,10 @@ export class MenuController {
         }
         if (item.id === "debug-log") {
           changed = this.#openLogPage() || changed;
+          continue;
+        }
+        if (item.id === "share-qr") {
+          changed = this.#openSharePage() || changed;
           continue;
         }
         if (item.id === "status") continue;

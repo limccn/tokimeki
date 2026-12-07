@@ -43,6 +43,7 @@ import {
   LocalViewport,
   type MenuAction,
   type MenuModel,
+  type MenuSharePageContext,
   type ViewportRelayState,
   type ViewportStatus,
   type ViewportTransport,
@@ -79,6 +80,7 @@ import {
   resolveDisplayResizeGate,
 } from "./display-resize.js";
 import { HostPty, type PtyExitInfo } from "./host-pty.js";
+import { buildHostMenuModel } from "./menu-model.js";
 import { buildPtyCommand } from "./pty-command.js";
 import {
   resolveResize,
@@ -93,7 +95,12 @@ import {
   SendPacer,
   SMALL_OUTPUT_MAX_BYTES,
 } from "./send-pacing.js";
-import { printShareOutput, type ShareArtifact, type ShareOutputResult } from "./share-output.js";
+import {
+  formatSharePageLines,
+  printShareOutput,
+  type ShareArtifact,
+  type ShareOutputResult,
+} from "./share-output.js";
 
 export type HostCommandKind = "claude" | "pi" | "run" | "custom";
 
@@ -202,11 +209,8 @@ function truncateUtf8Tail(data: Buffer, maxBytes: number): string {
   return slice.subarray(offset).toString("utf8");
 }
 
-/** Mask a secret for the local menu unless the user explicitly reveals it. */
-export function maskSecretToken(value: string): string {
-  if (value.length <= 8) return "*".repeat(Math.max(4, value.length));
-  return `${value.slice(0, 4)}…${value.slice(-4)}`;
-}
+/** Kept exported here for callers that imported it from the host session. */
+export { maskSecretToken } from "./menu-model.js";
 
 /** Session banner lines (never includes the relay master token). */
 export function formatSessionInfo(config: HostConfig, viewerCount: number): string[] {
@@ -544,38 +548,27 @@ class HostSession {
   }
 
   #menuModel(revealToken: boolean): MenuModel {
-    const token = revealToken
-      ? this.#config.sessionToken
-      : maskSecretToken(this.#config.sessionToken);
     const window = this.#fixedGeometryEnabled
       ? this.#fixedSize
       : this.#pty === null
         ? this.#config.windowSize
         : { cols: this.#pty.cols, rows: this.#pty.rows };
-    const policy = this.#fixedGeometryEnabled ? "fixed" : this.#config.resizePolicy;
-    const lines = [
-      `relay: ${this.#config.relayUrl}`,
-      ...(this.#config.namespace === null ? [] : [`namespace: ${this.#config.namespace}`]),
-      `session: ${this.#config.session}`,
-      `session token (viewer capability): ${token}`,
-      `viewers: ${this.#viewers.size}   listeners: ${this.#listeners.size}`,
-      `transport: ${this.#transportLabel()}   relay: ${this.#relayState}`,
-      `window: ${window.cols}x${window.rows} (${policy})`,
-      ...(this.#shareArtifact === null ? [] : ["share URL: available"]),
-    ];
-    const items = [
-      { id: "status", label: "Refresh status" },
-      { id: "show-token", label: "Show/hide session token" },
-      { id: "copy-config", label: "Copy viewer config (OSC 52)" },
-      ...(this.#shareArtifact === null
-        ? []
-        : [{ id: "copy-invite", label: "Copy share web URL (OSC 52)" }]),
-      ...(this.#config.logLevel === "debug" && this.#config.logViewRows > 0
-        ? [{ id: "debug-log", label: "Debug log" }]
-        : []),
-      { id: "resize", label: "Resize hosted window" },
-    ];
-    return { title: "TOKIMEKI CONNECTION", lines, items };
+    return buildHostMenuModel({
+      relayUrl: this.#config.relayUrl,
+      namespace: this.#config.namespace,
+      session: this.#config.session,
+      sessionToken: this.#config.sessionToken,
+      revealToken,
+      viewers: this.#viewers.size,
+      listeners: this.#listeners.size,
+      transport: this.#transportLabel(),
+      relayState: this.#relayState,
+      window,
+      windowPolicy: this.#fixedGeometryEnabled ? "fixed" : this.#config.resizePolicy,
+      shareArtifact: this.#shareArtifact,
+      logLevel: this.#config.logLevel,
+      logViewRows: this.#config.logViewRows,
+    });
   }
 
   #handleMenuAction(action: MenuAction): void {
@@ -777,6 +770,7 @@ class HostSession {
     });
     if (this.#viewportEnabled) {
       const inviteKey = this.#config.inviteKey;
+      const shareArtifact = this.#shareArtifact;
       this.#menuResizeState.cols = this.#pty.cols;
       this.#menuResizeState.rows = this.#pty.rows;
       this.#viewport = new LocalViewport({
@@ -795,8 +789,21 @@ class HostSession {
                 getModel: ({ revealToken }) => this.#menuModel(revealToken),
                 onAction: (action) => this.#handleMenuAction(action),
                 copyText: formatViewerConfigJson(this.#config),
-                ...(this.#shareArtifact === null ? {} : { inviteUrl: this.#shareArtifact.webUrl }),
+                ...(shareArtifact === null ? {} : { inviteUrl: shareArtifact.webUrl }),
                 resize: this.#menuResizeState,
+                ...(shareArtifact === null
+                  ? {}
+                  : {
+                      sharePage: {
+                        lines: (context: MenuSharePageContext) =>
+                          formatSharePageLines({
+                            artifact: shareArtifact,
+                            passcodeRequired: this.#config.passcode !== null,
+                            innerWidth: context.innerWidth,
+                            maxRows: context.maxRows,
+                          }),
+                      },
+                    }),
               },
             }),
       });

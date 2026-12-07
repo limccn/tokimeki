@@ -9,7 +9,7 @@
 import { accessSync, constants, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
 
-import { ACP_CATALOG, type AcpEntry } from "./catalog.js";
+import { ACP_CATALOG, ACP_DISPATCH_NAMES, type AcpEntry } from "./catalog.js";
 
 export interface AcpDetection {
   readonly id: string;
@@ -118,7 +118,9 @@ export function formatAcpList(
   detections: readonly AcpDetection[],
   options: { readonly detect: boolean },
 ): string {
-  const header = options.detect ? "id       command   installed  path" : "id       command   label";
+  const header = options.detect
+    ? `${"id".padEnd(9)} ${"command".padEnd(9)} ${"installed".padEnd(10)} path`
+    : `${"id".padEnd(9)} ${"command".padEnd(9)} label`;
   const lines = [header];
   const byId = new Map(detections.map((entry) => [entry.id, entry]));
   for (const entry of ACP_CATALOG) {
@@ -126,14 +128,20 @@ export function formatAcpList(
       const detection = byId.get(entry.id);
       const installed = detection?.installed === true ? "yes" : "no";
       lines.push(
-        `${entry.id.padEnd(8)} ${entry.command.padEnd(9)} ${installed.padEnd(10)} ${detection?.path ?? "not found in PATH"}`,
+        `${entry.id.padEnd(9)} ${entry.command.padEnd(9)} ${installed.padEnd(10)} ${detection?.path ?? "not found in PATH"}`,
       );
     } else {
-      lines.push(`${entry.id.padEnd(8)} ${entry.command.padEnd(9)} ${entry.label}`);
+      lines.push(`${entry.id.padEnd(9)} ${entry.command.padEnd(9)} ${entry.label}`);
     }
   }
-  const names = ACP_CATALOG.map((entry) => entry.command).join(",");
+  const names = ACP_DISPATCH_NAMES.join(",");
   lines.push("");
+  if (!options.detect) {
+    const aliasGroups = ACP_CATALOG.filter((entry) => (entry.aliases ?? []).length > 0)
+      .map((entry) => `${entry.id}=${(entry.aliases ?? []).join(",")}`)
+      .join("; ");
+    if (aliasGroups.length > 0) lines.push(`aliases: ${aliasGroups}`);
+  }
   lines.push(`default TOKIMEKI_WINDOW_TUI: ${names}`);
   if (options.detect) {
     lines.push(

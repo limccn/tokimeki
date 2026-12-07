@@ -102,9 +102,12 @@ describe("onboarding-site validation", () => {
 });
 
 describe("onboarding-site command generation", () => {
-  it("contains the nine ACP applications", () => {
-    expect(ACP_CATALOG).toHaveLength(9);
+  it("contains the fourteen ACP applications", () => {
+    expect(ACP_CATALOG).toHaveLength(14);
     expect(ACP_CATALOG.map((entry) => entry.command)).toContain("amp");
+    for (const command of ["kimi", "qoder", "codebuddy", "zcode", "omp"]) {
+      expect(ACP_CATALOG.map((entry) => entry.command)).toContain(command);
+    }
   });
 
   it("generates host commands for every shell", () => {

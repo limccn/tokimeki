@@ -1,9 +1,11 @@
 /**
  * Interactive host share output.
  *
- * In an interactive TTY host, share URLs + QR are the default. The output is
- * stderr-only and never goes to stdout, daemon events, files, or the viewport.
- * Non-TTY/daemon hosts write nothing here.
+ * In an interactive TTY host, share URLs + QR are the default. The startup
+ * output is stderr-only and never goes to stdout, daemon events, or files.
+ * Non-TTY/daemon hosts write nothing here. `formatSharePageLines()` is the
+ * exception: it renders the same capability secret inside the local F12
+ * viewport only (memory, never logs/files/relay/daemon events).
  */
 
 import { renderUnicodeCompact } from "uqr";
@@ -71,6 +73,81 @@ export function formatShareQrLines(artifact: ShareArtifact, passcodeRequired: bo
     lines.push("[tokimeki] passcode required: share it separately");
   }
   return lines;
+}
+
+export interface SharePageLayoutOptions {
+  readonly artifact: ShareArtifact;
+  readonly passcodeRequired: boolean;
+  /** Banner inner text width (`menuInnerWidth(localCols)`). */
+  readonly innerWidth: number;
+  /** Rows the banner can render (`local.rows - 2`). */
+  readonly maxRows: number;
+}
+
+const SHARE_PAGE_TITLE = "TOKIMEKI SHARE";
+const SHARE_PAGE_FOOTER = "q/Esc back";
+
+/** Mirror the viewport renderer's hard wrapping when budgeting rows. */
+function wrappedRowCount(line: string, width: number): number {
+  return Math.max(1, Math.ceil(line.length / width));
+}
+
+/**
+ * F12 share page: capability-secret URLs plus a QR of the web URL, kept in
+ * local viewport memory only. Degrades to a text-only hint when the terminal
+ * cannot hold the QR without hard-wrapping it.
+ */
+export function formatSharePageLines(options: SharePageLayoutOptions): string[] {
+  const width = Math.max(1, Math.floor(options.innerWidth));
+  const maxRows = Math.max(1, Math.floor(options.maxRows));
+  const qrLines = renderShareQr(options.artifact.webUrl).split("\n");
+  const qrWidth = qrLines.reduce((max, line) => Math.max(max, line.length), 0);
+  const footer = options.passcodeRequired
+    ? `${SHARE_PAGE_FOOTER} · passcode shared separately`
+    : SHARE_PAGE_FOOTER;
+  const footerRows = wrappedRowCount(footer, width);
+  const webLine = `web: ${options.artifact.webUrl}`;
+  const pageLine =
+    options.artifact.attachPageUrl === null ? null : `page: ${options.artifact.attachPageUrl}`;
+  const hintLines = (hint: string): string[] => [
+    SHARE_PAGE_TITLE,
+    hint,
+    webLine,
+    ...(pageLine === null ? [] : [pageLine]),
+    footer,
+  ];
+
+  if (qrWidth > width) {
+    return hintLines(`terminal too narrow for QR: need at least ${qrWidth + 4} cols`);
+  }
+  if (qrLines.length + footerRows > maxRows) {
+    return hintLines(
+      `terminal too short for QR: need at least ${qrLines.length + footerRows} rows`,
+    );
+  }
+
+  // Reserve the QR + footer rows first so the code is never truncated; add
+  // the title/URLs/blank separator only while budget remains.
+  let budget = maxRows - qrLines.length - footerRows;
+  const head: string[] = [];
+  if (budget >= 1) {
+    head.push(SHARE_PAGE_TITLE);
+    budget -= 1;
+  }
+  const webRows = wrappedRowCount(webLine, width);
+  if (budget >= webRows) {
+    head.push(webLine);
+    budget -= webRows;
+  }
+  if (pageLine !== null) {
+    const pageRows = wrappedRowCount(pageLine, width);
+    if (budget >= pageRows) {
+      head.push(pageLine);
+      budget -= pageRows;
+    }
+  }
+  if (budget >= 1) head.push("");
+  return [...head, ...qrLines, footer];
 }
 
 function writeLine(stream: NodeJS.WriteStream, line: string): void {
