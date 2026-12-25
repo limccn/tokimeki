@@ -126,6 +126,10 @@ export interface HostConfig extends CommonConfig {
   readonly sendPaceBytesPerSec: number;
   readonly piTuiMode: PiTuiMode;
   readonly claudeBg: boolean;
+  /** Opt-in remote child-shell spawning (`TOKIMEKI_ALLOW_SPAWN=1`); default false. */
+  readonly allowSpawn: boolean;
+  /** Maximum concurrent spawned child shells (`TOKIMEKI_MAX_SPAWN_CHILDREN`, 1..8). */
+  readonly maxSpawnChildren: number;
 }
 
 export interface AttachConfig extends CommonConfig {
@@ -195,6 +199,9 @@ export const MAX_LOG_VIEW_ROWS = 2000;
 /** @deprecated Use TOKIMEKI_LOG_VIEW_ROWS; kept as a compatibility fallback. */
 export const DEFAULT_LOG_PANEL_ROWS = 8;
 export const MAX_LOG_PANEL_ROWS = 200;
+export const DEFAULT_MAX_SPAWN_CHILDREN = 4;
+export const MIN_SPAWN_CHILDREN = 1;
+export const MAX_SPAWN_CHILDREN_LIMIT = 8;
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
@@ -839,6 +846,19 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
       "fullscreen",
     ),
     claudeBg: parseBooleanish("TOKIMEKI_CLAUDE_BG", optionalEnv(env, "TOKIMEKI_CLAUDE_BG"), false),
+    allowSpawn: parseBooleanish(
+      "TOKIMEKI_ALLOW_SPAWN",
+      optionalEnv(env, "TOKIMEKI_ALLOW_SPAWN"),
+      false,
+    ),
+    maxSpawnChildren: (() => {
+      const raw = optionalEnv(env, "TOKIMEKI_MAX_SPAWN_CHILDREN");
+      if (raw === undefined) return DEFAULT_MAX_SPAWN_CHILDREN;
+      return parseInteger("TOKIMEKI_MAX_SPAWN_CHILDREN", raw, {
+        min: MIN_SPAWN_CHILDREN,
+        max: MAX_SPAWN_CHILDREN_LIMIT,
+      });
+    })(),
     secrets: [...common.secrets, hostToken, sessionToken],
   };
 }

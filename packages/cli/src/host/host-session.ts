@@ -6,7 +6,8 @@
  * Phase 4 can swap in P2P/TURN data paths without rewriting this class.
  */
 
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import { homedir } from "node:os";
 
 import {
   type Capabilities,
@@ -19,6 +20,8 @@ import {
   MAX_FRAGMENT_CHUNK_BYTES,
   MAX_FRAME_BYTES,
   PROTOCOL_VERSION,
+  SPAWN_CWD_MODES,
+  type SpawnShellMessage,
   type TransportMode,
   TUNNEL_OUTPUT_PAYLOAD_MAX_BYTES,
   type TunnelKeyMode,
@@ -26,7 +29,7 @@ import {
 } from "@limccn/tokimeki-protocol";
 import type { CliMode } from "../cli-mode.js";
 import { buildClientDescriptor, formatViewerConfigJson } from "../client-info.js";
-import { buildHostAuthHeaders, type HostConfig } from "../config.js";
+import { buildHostAuthHeaders, buildRelayWebSocketUrl, type HostConfig } from "../config.js";
 import {
   type CliEventWriter,
   eventConnectionState,
@@ -35,6 +38,7 @@ import {
 } from "../events.js";
 import { inviteKeyLabel } from "../invite.js";
 import { formatError, type Logger, sanitizeLogText } from "../logger.js";
+import { requestHostInvite } from "../onboarding/tokiapi.js";
 import { createPasscodeVerifier, type PasscodeVerifier } from "../passcode.js";
 import { TerminalMirror } from "../terminal/mirror.js";
 import { ModeTracker } from "../terminal/mode-tracker.js";
@@ -101,6 +105,13 @@ import {
   type ShareArtifact,
   type ShareOutputResult,
 } from "./share-output.js";
+import {
+  advertisedSpawnShells,
+  buildChildSessionId,
+  extractInviteCodeFromUrl,
+  resolveSpawnCwd,
+  resolveSpawnShellCommand,
+} from "./spawn-shell.js";
 
 export type HostCommandKind = "claude" | "pi" | "run" | "custom";
 
@@ -121,6 +132,11 @@ export interface HostSessionDeps {
   readonly waitForShareQr?: (stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">;
   /** Invoked once the first relay welcome has been processed. */
   readonly onWelcome?: () => void;
+  /**
+   * Headless background child session (spawned via `spawn-shell`): never
+   * touches local stdin/stdout/signals/viewport and cannot spawn nested kids.
+   */
+  readonly headless?: boolean;
 }
 
 const LOCAL_STDOUT_PAUSE = "local-stdout";
@@ -259,7 +275,11 @@ class HostSession {
     | ((stdin: NodeJS.ReadStream) => Promise<"entered" | "aborted">)
     | undefined;
   readonly #onWelcome: (() => void) | undefined;
+  readonly #headless: boolean;
   #readyEmitted = false;
+  readonly #spawnedChildren = new Map<string, HostSession>();
+  #spawnsInFlight = 0;
+  #spawnSequence = 0;
 
   /** Derived once per process; reconnect hellos reuse the same verifier. */
   #passcodeVerifierCache: PasscodeVerifier | null = null;
@@ -392,6 +412,7 @@ class HostSession {
     this.#shareArtifact = deps.shareArtifact ?? null;
     this.#waitForShareQr = deps.waitForShareQr;
     this.#onWelcome = deps.onWelcome;
+    this.#headless = deps.headless === true;
     this.#fixedSize = config.ptySize ?? config.windowSize;
     this.#menuResizeState.cols = this.#fixedSize.cols;
     this.#menuResizeState.rows = this.#fixedSize.rows;
@@ -404,7 +425,8 @@ class HostSession {
         platform: this.#platform,
       }) === "on";
     this.#menuResizeState.fixed = this.#fixedGeometryEnabled;
-    this.#viewportEnabled = this.#fixedGeometryEnabled && this.#stdout.isTTY === true;
+    this.#viewportEnabled =
+      !this.#headless && this.#fixedGeometryEnabled && this.#stdout.isTTY === true;
     this.#finishedPromise = new Promise<number>((resolve) => {
       this.#resolveFinished = resolve;
     });
@@ -453,7 +475,9 @@ class HostSession {
     }
 
     this.#startViewport();
-    this.#installLocalTerminal();
+    if (!this.#headless) {
+      this.#installLocalTerminal();
+    }
     this.#connectRelay();
 
     const code = await this.#finishedPromise;
@@ -461,11 +485,26 @@ class HostSession {
     return code;
   }
 
+  /** Programmatically stop this host session and its PTY (used for spawned children). */
+  stop(): void {
+    this.#pty?.kill();
+    this.#finish(0);
+  }
+
+  #canSpawnChildren(): boolean {
+    return (
+      !this.#headless &&
+      this.#config.allowSpawn &&
+      this.#config.shareProvider === "tokiapi" &&
+      this.#config.tokiapiOrigin !== null &&
+      this.#config.namespace !== null
+    );
+  }
+
   #writeSessionInfo(): void {
-    // Daemon mode must not bypass logger redaction with the sessionToken-bearing
-    // viewer config; the harness gets ready/status events and explicit sharing
-    // happens through the local menu instead.
-    if (this.#mode === "daemon") return;
+    // Daemon/headless mode must not bypass logger redaction with the
+    // sessionToken-bearing viewer config.
+    if (this.#headless || this.#mode === "daemon") return;
     for (const line of formatSessionInfo(this.#config, this.#viewers.size)) {
       try {
         this.#stderr.write(`${line}\n`);
@@ -476,6 +515,7 @@ class HostSession {
   }
 
   async #maybePrintShare(): Promise<ShareOutputResult> {
+    if (this.#headless) return "skipped";
     return await printShareOutput({
       mode: this.#mode,
       config: {
@@ -905,6 +945,16 @@ class HostSession {
             },
           }
         : {}),
+      ...(this.#canSpawnChildren()
+        ? {
+            spawn: {
+              enabled: true,
+              maxChildren: this.#config.maxSpawnChildren,
+              shells: advertisedSpawnShells(this.#platform),
+              cwdModes: [...SPAWN_CWD_MODES],
+            },
+          }
+        : {}),
     });
     this.#helloCapabilities = capabilities;
     const client = new RelayClient({
@@ -1194,8 +1244,172 @@ class HostSession {
         }
         return;
       }
+      case "spawn-shell":
+        void this.#handleSpawnShell(message);
+        return;
       default:
         return;
+    }
+  }
+
+  async #handleSpawnShell(message: SpawnShellMessage): Promise<void> {
+    const target = message.from;
+    if (target === undefined) return;
+    const reply = (payload: Record<string, unknown>) => {
+      this.#client?.sendControl({
+        v: PROTOCOL_VERSION,
+        type: "spawn-shell-result",
+        requestId: message.requestId,
+        to: target,
+        ...payload,
+      });
+    };
+
+    if (!this.#canSpawnChildren()) {
+      reply({
+        ok: false,
+        error: "spawn_disabled",
+        message:
+          "Remote shell spawn is disabled on this host (start with --allow-spawn or TOKIMEKI_ALLOW_SPAWN=1)",
+      });
+      return;
+    }
+    if (this.#closing) {
+      reply({ ok: false, error: "spawn_failed", message: "Host session is closing" });
+      return;
+    }
+    if (this.#spawnedChildren.size + this.#spawnsInFlight >= this.#config.maxSpawnChildren) {
+      reply({
+        ok: false,
+        error: "quota_exceeded",
+        message: `Maximum child shells (${this.#config.maxSpawnChildren}) reached`,
+      });
+      return;
+    }
+    const shellSpec = resolveSpawnShellCommand(message.shell, this.#platform, this.#env);
+    if (shellSpec === null) {
+      reply({
+        ok: false,
+        error: "shell_not_allowed",
+        message: `Shell "${message.shell}" is not allowed on ${this.#platform}`,
+      });
+      return;
+    }
+    const tokiapiOrigin = this.#config.tokiapiOrigin;
+    if (tokiapiOrigin === null) {
+      reply({
+        ok: false,
+        error: "provider_unavailable",
+        message: "Share provider is not configured on this host",
+      });
+      return;
+    }
+
+    const childCwd = resolveSpawnCwd(message.cwd, this.#cwd, homedir());
+    this.#spawnSequence += 1;
+    const childSessionId = buildChildSessionId(
+      this.#config.session,
+      this.#config.namespace,
+      this.#spawnSequence,
+      randomBytes(3).toString("hex"),
+    );
+    const childSessionToken = randomBytes(32).toString("base64url");
+    const childConfig: HostConfig = {
+      ...this.#config,
+      session: childSessionId,
+      websocketUrl: buildRelayWebSocketUrl(this.#config.relayUrl, childSessionId),
+      sessionToken: childSessionToken,
+      sessionTokenGenerated: true,
+      allowSpawn: false,
+      maxSpawnChildren: 0,
+      secrets: [...this.#config.secrets, childSessionToken],
+    };
+
+    this.#spawnsInFlight += 1;
+    let child: HostSession | null = null;
+    try {
+      let resolveReady!: (ok: boolean) => void;
+      const readyPromise = new Promise<boolean>((resolve) => {
+        resolveReady = resolve;
+      });
+      child = new HostSession(childConfig, shellSpec.command, shellSpec.args, "run", {
+        logger: this.#logger,
+        cwd: childCwd,
+        env: this.#env,
+        platform: this.#platform,
+        mode: "daemon",
+        headless: true,
+        onWelcome: () => resolveReady(true),
+      });
+      this.#spawnedChildren.set(childSessionId, child);
+      const runPromise = child
+        .run()
+        .catch((error: unknown) => {
+          this.#logger.warn(`spawned child ${childSessionId} failed: ${formatError(error)}`);
+          return 1;
+        })
+        .finally(() => {
+          this.#spawnedChildren.delete(childSessionId);
+          resolveReady(false);
+        });
+      void runPromise;
+
+      const readyTimer = setTimeout(() => resolveReady(false), 10_000);
+      const isReady = await readyPromise;
+      clearTimeout(readyTimer);
+      if (!isReady || this.#closing) {
+        child.stop();
+        this.#spawnedChildren.delete(childSessionId);
+        reply({
+          ok: false,
+          error: "spawn_failed",
+          message: "Child shell failed to connect to the relay in time",
+        });
+        return;
+      }
+
+      const grant = await requestHostInvite(tokiapiOrigin, this.#config.hostToken, {
+        session: childSessionId,
+        mode: "viewer",
+        allowWeb: true,
+        passcodeRequired: childConfig.passcode !== null,
+      });
+      const code = extractInviteCodeFromUrl(grant.webUrl);
+      if (code === null) {
+        child.stop();
+        this.#spawnedChildren.delete(childSessionId);
+        reply({
+          ok: false,
+          error: "provider_unavailable",
+          message: "Share provider returned an invalid invite URL",
+        });
+        return;
+      }
+
+      this.#logger.info(
+        `spawned child shell ${childSessionId} (${message.shell}, children=${this.#spawnedChildren.size})`,
+      );
+      reply({
+        ok: true,
+        session: childSessionId,
+        code,
+        webUrl: grant.webUrl,
+        mode: "viewer",
+        passcodeRequired: childConfig.passcode !== null,
+        ...(grant.expiresAt === null
+          ? {}
+          : { expiresAt: new Date(grant.expiresAt * 1000).toISOString() }),
+      });
+    } catch (error) {
+      child?.stop();
+      this.#spawnedChildren.delete(childSessionId);
+      reply({
+        ok: false,
+        error: "spawn_failed",
+        message: sanitizeLogText(formatError(error)),
+      });
+    } finally {
+      this.#spawnsInFlight = Math.max(0, this.#spawnsInFlight - 1);
     }
   }
 
@@ -1658,7 +1872,7 @@ class HostSession {
   }
 
   #writeLocal(chunk: Buffer): void {
-    if (this.#viewportEnabled) return;
+    if (this.#headless || this.#viewportEnabled) return;
     if (this.#stdout.isTTY !== true) return;
     try {
       const flushed = this.#stdout.write(chunk);
@@ -2192,6 +2406,10 @@ class HostSession {
 
   #cleanup(): void {
     this.#closing = true;
+    for (const child of this.#spawnedChildren.values()) {
+      child.stop();
+    }
+    this.#spawnedChildren.clear();
     for (const clientId of [...this.#p2pLinks.keys()]) {
       this.#closeP2PLink(clientId, "host session closing");
     }

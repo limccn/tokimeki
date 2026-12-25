@@ -40,6 +40,9 @@ describe("provider origin and relay binding", () => {
     expect(validateProviderRelayUrl("wss://relay.tokiapi.app", "https://tokiapi.app")).toBe(
       "wss://relay.tokiapi.app",
     );
+    expect(validateProviderRelayUrl("wss://relay.tokiapi.app", "https://stg.tokiapi.app")).toBe(
+      "wss://relay.tokiapi.app",
+    );
     expect(validateProviderRelayUrl("wss://relay.example.com", "https://example.com")).toBe(
       "wss://relay.example.com",
     );

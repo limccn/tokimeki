@@ -388,6 +388,28 @@ describe("all v1 control message schemas", () => {
       signal: "SIGTERM",
     },
     "host-exited": { v: 1, type: "host-exited", exitCode: null, signal: null },
+    "spawn-shell": {
+      v: 1,
+      type: "spawn-shell",
+      requestId: "req-spawn-1",
+      from: "viewer-1",
+      shell: "zsh",
+      cwd: "inherit",
+      label: "unit tests",
+    },
+    "spawn-shell-result": {
+      v: 1,
+      type: "spawn-shell-result",
+      requestId: "req-spawn-1",
+      to: "viewer-1",
+      ok: true,
+      session: "alice.dev-sh-1",
+      code: "2356789abcdefghj",
+      webUrl: "https://tokiapi.app/#t-2356789abcdefghj",
+      mode: "viewer",
+      passcodeRequired: false,
+      expiresAt: "2026-12-26T00:00:00.000Z",
+    },
   };
 
   it("covers every known message type", () => {
@@ -686,5 +708,70 @@ describe("control message size limits", () => {
         rows: 2_000,
       }),
     ).not.toThrow();
+  });
+});
+
+describe("spawn-shell control messages and capabilities", () => {
+  it("applies default shell and cwd and validates allowlisted values", () => {
+    const parsed = parseControlMessage({
+      v: 1,
+      type: "spawn-shell",
+      requestId: "req-1",
+    });
+    expect(parsed).toMatchObject({
+      v: 1,
+      type: "spawn-shell",
+      requestId: "req-1",
+      shell: "default",
+      cwd: "inherit",
+    });
+
+    expectMessageError(
+      { v: 1, type: "spawn-shell", requestId: "req-2", shell: "/bin/rm -rf /", cwd: "inherit" },
+      "invalid_message",
+    );
+    expectMessageError(
+      { v: 1, type: "spawn-shell", requestId: "req-3", shell: "bash", cwd: "/etc" },
+      "invalid_message",
+    );
+    expectMessageError(
+      { v: 1, type: "spawn-shell", requestId: "req-4", label: "x".repeat(65) },
+      "invalid_message",
+    );
+  });
+
+  it("validates capabilities.spawn on hello messages", () => {
+    const parsed = parseControlMessage({
+      ...minimalHello,
+      role: "host",
+      capabilities: {
+        spawn: {
+          version: 1,
+          enabled: true,
+          maxChildren: 4,
+          shells: ["default", "zsh", "bash"],
+          cwdModes: ["inherit", "home"],
+        },
+      },
+    });
+    expect(parsed.type).toBe("hello");
+    if (parsed.type !== "hello") throw new Error("expected hello");
+    expect(parsed.capabilities).toMatchObject({
+      spawn: {
+        version: 1,
+        enabled: true,
+        maxChildren: 4,
+        shells: ["default", "zsh", "bash"],
+        cwdModes: ["inherit", "home"],
+      },
+    });
+    expectMessageError(
+      {
+        ...minimalHello,
+        role: "host",
+        capabilities: { spawn: { enabled: true, maxChildren: 99 } },
+      },
+      "invalid_message",
+    );
   });
 });

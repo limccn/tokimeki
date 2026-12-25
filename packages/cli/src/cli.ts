@@ -481,6 +481,9 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       effectiveEnv = { ...effectiveEnv, TOKIMEKI_PASSCODE: globalFlags.passcode };
       knownSecrets.add(globalFlags.passcode);
     }
+    if (globalFlags.allowSpawn === true) {
+      effectiveEnv = { ...effectiveEnv, TOKIMEKI_ALLOW_SPAWN: "1" };
+    }
     const effectivePasscode = effectiveEnv.TOKIMEKI_PASSCODE;
     if (effectivePasscode !== undefined && effectivePasscode.length > 0) {
       try {

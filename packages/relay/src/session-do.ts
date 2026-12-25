@@ -85,6 +85,7 @@ const RUNTIME_PAUSE_BUFFERED_BYTES = 4 * 1024 * 1024;
 const ACK_RING_LIMIT = 256;
 const RESIZE_THROTTLE_MS = 250;
 const RESYNC_THROTTLE_MS = 500;
+const SPAWN_THROTTLE_MS = 2_000;
 /**
  * A listener snapshot is dropped instead of queued when its socket already has
  * this much unflushed data. The next periodic snapshot supersedes it, so a slow
@@ -111,6 +112,8 @@ const RELAY_CAPABILITIES = {
   // v1.8 additive: the host may update the session's fixed grid with
   // `display-size`; peers opt in with `display.resize = 1`.
   display: { resize: 1 },
+  // v1.2 additive: unicast `spawn-shell` / `spawn-shell-result` routing.
+  spawn: { version: 1 },
 } as const;
 
 /**
@@ -257,6 +260,8 @@ interface ActiveAttachment {
   pendingResize?: { cols: number; rows: number };
   /** Last resync forwarded to the host; used for per-viewer throttling. */
   lastResyncAt?: number;
+  /** Last spawn-shell forwarded to the host; used for per-viewer throttling. */
+  lastSpawnAt?: number;
   cols?: number;
   rows?: number;
   /** User-Agent-like identity echoed in welcome/presence (v0.1.2). */
@@ -301,22 +306,42 @@ function boundedClientDescriptor(
 
 function boundedCapabilities(capabilities: Capabilities | undefined): Capabilities | undefined {
   const display = capabilities?.display;
-  if (display === undefined) return undefined;
+  const spawn = capabilities?.spawn;
+  if (display === undefined && spawn === undefined) return undefined;
   return {
-    display: {
-      ...(display.modes === undefined
-        ? {}
-        : { modes: display.modes.slice(0, 16).map((mode) => mode.slice(0, 32)) }),
-      ...(display.fixed === undefined
-        ? {}
-        : { fixed: { cols: display.fixed.cols, rows: display.fixed.rows } }),
-      ...(display.logPanel === undefined ? {} : { logPanel: display.logPanel }),
-      ...(display.terminalQueries === undefined
-        ? {}
-        : { terminalQueries: display.terminalQueries.slice(0, 32) }),
-      // v1.8: peers advertise display.resize = 1 to receive `display-size`.
-      ...(display.resize === undefined ? {} : { resize: display.resize }),
-    },
+    ...(display === undefined
+      ? {}
+      : {
+          display: {
+            ...(display.modes === undefined
+              ? {}
+              : { modes: display.modes.slice(0, 16).map((mode) => mode.slice(0, 32)) }),
+            ...(display.fixed === undefined
+              ? {}
+              : { fixed: { cols: display.fixed.cols, rows: display.fixed.rows } }),
+            ...(display.logPanel === undefined ? {} : { logPanel: display.logPanel }),
+            ...(display.terminalQueries === undefined
+              ? {}
+              : { terminalQueries: display.terminalQueries.slice(0, 32) }),
+            // v1.8: peers advertise display.resize = 1 to receive `display-size`.
+            ...(display.resize === undefined ? {} : { resize: display.resize }),
+          },
+        }),
+    ...(spawn === undefined
+      ? {}
+      : {
+          spawn: {
+            ...(spawn.version === undefined ? {} : { version: spawn.version }),
+            ...(spawn.enabled === undefined ? {} : { enabled: spawn.enabled }),
+            ...(spawn.maxChildren === undefined ? {} : { maxChildren: spawn.maxChildren }),
+            ...(spawn.shells === undefined
+              ? {}
+              : { shells: spawn.shells.slice(0, 16).map((shell) => shell.slice(0, 32)) }),
+            ...(spawn.cwdModes === undefined
+              ? {}
+              : { cwdModes: spawn.cwdModes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
+          },
+        }),
   };
 }
 
@@ -397,6 +422,7 @@ function readAttachment(ws: WebSocket): SocketAttachment | null {
           ? { pendingResize: { cols: raw.pendingResize.cols, rows: raw.pendingResize.rows } }
           : {}),
         ...(typeof raw.lastResyncAt === "number" ? { lastResyncAt: raw.lastResyncAt } : {}),
+        ...(typeof raw.lastSpawnAt === "number" ? { lastSpawnAt: raw.lastSpawnAt } : {}),
         ...(typeof raw.cols === "number" ? { cols: raw.cols } : {}),
         ...(typeof raw.rows === "number" ? { rows: raw.rows } : {}),
         // Persisted only after a schema-validated hello; retain as loose objects
@@ -1382,6 +1408,12 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       case "host-exited":
         this.routeHostExited(ws, att, known);
         break;
+      case "spawn-shell":
+        this.routeSpawnShell(ws, att, known, now);
+        break;
+      case "spawn-shell-result":
+        this.routeSpawnShellResult(ws, att, known);
+        break;
       default:
         this.sendControl(
           ws,
@@ -1579,6 +1611,114 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       sessionId: this.sessionId,
       exitCode: message.exitCode ?? null,
       signal: message.signal ?? null,
+    });
+  }
+
+  /**
+   * Viewer -> host unicast `spawn-shell` forwarding (v1.2 additive).
+   *
+   * Only active `viewer` sockets may request a child shell. The relay always
+   * overwrites `from` with `att.clientId` from the authenticated socket
+   * attachment so a viewer cannot impersonate another peer.
+   */
+  private routeSpawnShell(
+    ws: WebSocket,
+    att: ActiveAttachment,
+    message: Extract<KnownControlMessage, { type: "spawn-shell" }>,
+    now: number,
+  ): void {
+    if (att.role !== "viewer") {
+      this.sendControl(ws, errorMessage("invalid_role", "only viewers may send spawn-shell"));
+      return;
+    }
+    if (att.lastSpawnAt !== undefined && now - att.lastSpawnAt < SPAWN_THROTTLE_MS) {
+      this.sendControl(ws, {
+        v: PROTOCOL_VERSION,
+        type: "spawn-shell-result",
+        requestId: message.requestId,
+        to: att.clientId,
+        ok: false,
+        error: "rate_limited",
+        message: "spawn-shell requests are rate-limited; retry shortly",
+      });
+      return;
+    }
+    const host = this.findHost();
+    if (host === null) {
+      this.sendControl(ws, {
+        v: PROTOCOL_VERSION,
+        type: "spawn-shell-result",
+        requestId: message.requestId,
+        to: att.clientId,
+        ok: false,
+        error: "host_offline",
+        message: "host is offline",
+      });
+      return;
+    }
+    att.lastSpawnAt = now;
+    this.saveAttachment(ws, att);
+    this.sendControl(host.ws, {
+      v: PROTOCOL_VERSION,
+      type: "spawn-shell",
+      requestId: message.requestId,
+      from: att.clientId,
+      shell: message.shell,
+      cwd: message.cwd,
+      ...(message.label === undefined ? {} : { label: message.label }),
+    });
+  }
+
+  /**
+   * Host -> viewer unicast `spawn-shell-result` forwarding (v1.2 additive).
+   *
+   * Child invite codes are sensitive credentials: deliver strictly unicast to
+   * the verified `viewer` identified by `message.to` and never broadcast or
+   * send to read-only listeners.
+   */
+  private routeSpawnShellResult(
+    ws: WebSocket,
+    att: ActiveAttachment,
+    message: Extract<KnownControlMessage, { type: "spawn-shell-result" }>,
+  ): void {
+    if (att.role !== "host") {
+      this.sendControl(
+        ws,
+        errorMessage("invalid_role", "only the host may send spawn-shell-result"),
+      );
+      return;
+    }
+    const target = this.findActive(message.to);
+    if (target === null) {
+      this.sendControl(
+        ws,
+        errorMessage("invalid_target", "spawn-shell-result target is not connected"),
+      );
+      return;
+    }
+    if (target.att.role !== "viewer") {
+      this.sendControl(
+        ws,
+        errorMessage("invalid_role", "spawn-shell-result may only be delivered to a viewer"),
+      );
+      return;
+    }
+    this.sendControl(target.ws, {
+      v: PROTOCOL_VERSION,
+      type: "spawn-shell-result",
+      requestId: message.requestId,
+      to: target.att.clientId,
+      ok: message.ok,
+      ...(message.session === undefined ? {} : { session: message.session }),
+      ...(message.code === undefined ? {} : { code: message.code }),
+      ...(message.webUrl === undefined ? {} : { webUrl: message.webUrl }),
+      ...(message.mode === undefined ? {} : { mode: message.mode }),
+      ...(message.passcodeRequired === undefined
+        ? {}
+        : { passcodeRequired: message.passcodeRequired }),
+      ...(message.expiresAt === undefined ? {} : { expiresAt: message.expiresAt }),
+      ...(message.error === undefined ? {} : { error: message.error }),
+      ...(message.message === undefined ? {} : { message: message.message }),
     });
   }
 

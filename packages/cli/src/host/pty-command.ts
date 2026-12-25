@@ -53,6 +53,9 @@ const HOST_SECRET_ENV_VARS = [
   // Share URLs and config paths are capability/secret material as well.
   "TOKIMEKI_ATTACH_URL",
   "TOKIMEKI_CONFIG_FILE",
+  // Prevent spawned PTYs from re-enabling recursive spawn defaults.
+  "TOKIMEKI_ALLOW_SPAWN",
+  "TOKIMEKI_MAX_SPAWN_CHILDREN",
 ] as const;
 
 /**
