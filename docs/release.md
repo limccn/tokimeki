@@ -14,12 +14,12 @@ GitHub Release.
 
 ## Versioning
 
-- Current release: `0.1.13` (`v0.1.13` tag).
+- Current release: `0.1.14` (`v0.1.14` tag).
 - The root `package.json` and every workspace `package.json`
   (`packages/protocol`, `packages/cli`, `packages/relay`,
   `packages/onboarding-site`) must use the same version.
 - The CLI and relay dependencies on `@limccn/tokimeki-protocol` are exact
-  versions (`0.1.13`), so protocol is published first.
+  versions (`0.1.14`), so protocol is published first.
 - Use the version helper instead of editing versions by hand:
 
   ```bash
