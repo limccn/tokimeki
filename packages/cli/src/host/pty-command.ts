@@ -56,6 +56,7 @@ const HOST_SECRET_ENV_VARS = [
   // Prevent spawned PTYs from re-enabling recursive spawn defaults.
   "TOKIMEKI_ALLOW_SPAWN",
   "TOKIMEKI_MAX_SPAWN_CHILDREN",
+  "TOKIMEKI_TOKIAPI_ORIGIN",
 ] as const;
 
 /**
