@@ -405,7 +405,7 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 
 ## Status
 
-`0.1.13` — current release. It includes the v1.2 hosted-auth work
+`0.1.14` — current release. It includes the v1.2 hosted-auth work
 (Host/Session JWT, passcode, share-link and web-viewer integration), the
 v1.4 CLI onboarding path/ACP catalog/F12 menu/no-JWT site, the v1.5 agent
 skill plus the independent `@limccn/tokimeki-dsh` plugin, the 0.1.7 security
@@ -413,12 +413,14 @@ hardening, the v1.7 hardening (opt-in slow-P2P fallback/send pacing, relay
 per-IP edge limits, opaque-token/passcode lockouts, bounded CLI 429 retries),
 the v1.8 fixed-grid live resize (`display-size` + `display.resize`), the
 post-0.1.9 F12 update, the 0.1.13 ACP expansion and F12 TokiAPI share page,
-and the config-v1/zero-config surface (anonymous-first host, `tokimeki login`,
-`tokimeki relay`, `tokimeki host`, `--passcode`, default TTY share URL/QR,
-version 1 envelopes, and agent/harness help). Install from
+the 0.1.14 opt-in remote `spawn-shell` v1.2 support (`--allow-spawn`,
+`TOKIMEKI_TOKIAPI_ORIGIN`, unicast relay routing), and the config-v1/zero-config
+surface (anonymous-first host, `tokimeki login`, `tokimeki relay`, `tokimeki host`,
+`--passcode`, default TTY share URL/QR, version 1 envelopes, and agent/harness
+help). Install from
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) (also mirrored to
 GitHub Packages; see [docs/release.md](docs/release.md)) or read the
-[v0.1.13 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.13).
+[v0.1.14 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.14).
 P2P direct is best-effort; TURN or the Worker relay is the reliable fallback.
 See [CHANGELOG.md](CHANGELOG.md) and [`CLAUDE.md`](CLAUDE.md) for known
 limitations and the v1.1 feature history.

@@ -873,3 +873,70 @@ describe("viewer config version 1", () => {
     }
   });
 });
+
+describe("spawn-shell host config and TOKIMEKI_TOKIAPI_ORIGIN", () => {
+  it("defaults allowSpawn to false and parses explicit spawn options + provider origin", () => {
+    const defaults = loadHostConfig({
+      env: baseHostEnv({ TOKIMEKI_RELAY_URL: "wss://relay.tokiapi.app" }),
+    });
+    expect(defaults.allowSpawn).toBe(false);
+    expect(defaults.maxSpawnChildren).toBe(4);
+    expect(defaults.shareProvider).toBe("none");
+    expect(defaults.tokiapiOrigin).toBeNull();
+
+    const enabled = loadHostConfig({
+      env: baseHostEnv({
+        TOKIMEKI_RELAY_URL: "wss://relay.tokiapi.app",
+        TOKIMEKI_ALLOW_SPAWN: "1",
+        TOKIMEKI_MAX_SPAWN_CHILDREN: "6",
+        TOKIMEKI_TOKIAPI_ORIGIN: "https://stg.tokiapi.app",
+      }),
+    });
+    expect(enabled.allowSpawn).toBe(true);
+    expect(enabled.maxSpawnChildren).toBe(6);
+    expect(enabled.shareProvider).toBe("tokiapi");
+    expect(enabled.tokiapiOrigin).toBe("https://stg.tokiapi.app");
+  });
+
+  it("supports allowSpawn and tokiapiOrigin through TOKIMEKI_CONFIG envelope", () => {
+    const config = loadHostConfig({
+      env: {
+        TOKIMEKI_CONFIG: JSON.stringify({
+          version: 1,
+          relayUrl: "wss://relay.tokiapi.app",
+          token: "host-jwt-token",
+          namespace: "alice",
+          session: "alice.dev",
+          sessionToken: "1234567",
+          allowSpawn: true,
+          maxSpawnChildren: 3,
+          tokiapiOrigin: "https://tokiapi.app",
+        }),
+      },
+    });
+    expect(config.allowSpawn).toBe(true);
+    expect(config.maxSpawnChildren).toBe(3);
+    expect(config.shareProvider).toBe("tokiapi");
+    expect(config.tokiapiOrigin).toBe("https://tokiapi.app");
+  });
+
+  it("rejects unbound or non-https TOKIMEKI_TOKIAPI_ORIGIN values", () => {
+    expect(() =>
+      loadHostConfig({
+        env: baseHostEnv({
+          TOKIMEKI_RELAY_URL: "wss://relay.tokiapi.app",
+          TOKIMEKI_TOKIAPI_ORIGIN: "https://evil.example",
+        }),
+      }),
+    ).toThrow(ConfigError);
+
+    expect(() =>
+      loadHostConfig({
+        env: baseHostEnv({
+          TOKIMEKI_RELAY_URL: "wss://relay.tokiapi.app",
+          TOKIMEKI_TOKIAPI_ORIGIN: "http://tokiapi.app",
+        }),
+      }),
+    ).toThrow(ConfigError);
+  });
+});

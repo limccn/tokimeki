@@ -158,7 +158,9 @@ export function validateProviderRelayUrl(raw: string, providerOrigin: string): s
   const relayHost = relay.hostname.toLowerCase();
   const sameHost = relayHost === providerHost;
   const sibling = relayHost === `relay.${providerHost}`;
-  const tokiapiRelay = providerHost === "tokiapi.app" && relayHost === "relay.tokiapi.app";
+  const tokiapiRelay =
+    (providerHost === "tokiapi.app" || providerHost === "stg.tokiapi.app") &&
+    relayHost === "relay.tokiapi.app";
   if (!(sameHost || sibling || tokiapiRelay)) {
     throw new TokiApiError(
       "schema",

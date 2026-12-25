@@ -22,6 +22,13 @@ export interface DisplayCapabilityOptions {
   readonly resize?: boolean;
 }
 
+export interface SpawnCapabilityOptions {
+  readonly enabled: boolean;
+  readonly maxChildren: number;
+  readonly shells: readonly string[];
+  readonly cwdModes: readonly string[];
+}
+
 export interface CapabilityOptions {
   /** Advertise the P2P transports this process can actually negotiate. */
   readonly p2p: boolean;
@@ -34,6 +41,8 @@ export interface CapabilityOptions {
   readonly display?: DisplayCapabilityOptions;
   /** v1.2: advertise PBKDF2 session-passcode support. */
   readonly sessionSecurity?: boolean;
+  /** v1.2: advertise opted-in remote child-shell spawning support. */
+  readonly spawn?: SpawnCapabilityOptions;
 }
 
 /**
@@ -110,5 +119,16 @@ export function buildCapabilities(options: CapabilityOptions): Capabilities {
     ...(tunnelKeyMode === undefined ? {} : { tunnel: buildTunnelCapability(tunnelKeyMode) }),
     ...(options.listener === true ? { listener: { modes: ["snapshot-only"] } } : {}),
     ...(options.sessionSecurity === true ? { sessionSecurity: { passcode: 1 } } : {}),
+    ...(options.spawn === undefined
+      ? {}
+      : {
+          spawn: {
+            version: 1,
+            enabled: options.spawn.enabled,
+            maxChildren: options.spawn.maxChildren,
+            shells: [...options.spawn.shells],
+            cwdModes: [...options.spawn.cwdModes],
+          },
+        }),
   };
 }

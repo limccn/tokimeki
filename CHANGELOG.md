@@ -6,6 +6,29 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.14] - 2026-12-25
+
+### Added
+
+- Protocol v1.2 additive `spawn-shell` / `spawn-shell-result` control messages
+  and `capabilities.spawn` negotiation schema, constants, and cross-language
+  golden fixtures (`@limccn/tokimeki-protocol`).
+- Relay `SessionDurableObject` preserves bounded `capabilities.spawn` in
+  `welcome` / `presence` / `peer-joined`, stamps authenticated viewer `from`
+  (anti-spoofing), rate-limits per-viewer spawn requests (2 s), and strictly
+  unicasts `spawn-shell-result` only to verified `viewer` sockets (never
+  broadcast or delivered to read-only `listener` peers).
+- CLI opt-in remote child shell spawning (`--allow-spawn`,
+  `TOKIMEKI_ALLOW_SPAWN=1`, `TOKIMEKI_MAX_SPAWN_CHILDREN` 1..8, default off)
+  with platform allowlisted shells, strict `inherit` / `home` cwd policy,
+  headless child `HostSession` inheriting parent passcode with nested spawn
+  disabled, and automatic child PTY cleanup on parent exit.
+- `TOKIMEKI_TOKIAPI_ORIGIN` env var and `TOKIMEKI_CONFIG.tokiapiOrigin` field
+  bound to `TOKIMEKI_RELAY_URL` so hosts launched from web-generated commands
+  can issue child share invites without prior `tokimeki login`.
+- Provider relay URL binding now accepts `https://stg.tokiapi.app` paired with
+  `wss://relay.tokiapi.app`.
+
 ## [0.1.13] - 2026-12-07
 
 ### Added
@@ -631,7 +654,8 @@ First public release.
 > P2P-only AEAD/ARQ tunnel; F1.1 added opt-in XOR parity for single-loss
 > recovery. The 0.1.0 limitation above is kept as the release-time record.
 
-[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.13...HEAD
+[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.14...HEAD
+[0.1.14]: https://github.com/limccn/tokimeki/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/limccn/tokimeki/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/limccn/tokimeki/compare/v0.1.11...v0.1.12
 [0.1.11]: https://github.com/limccn/tokimeki/compare/v0.1.10...v0.1.11

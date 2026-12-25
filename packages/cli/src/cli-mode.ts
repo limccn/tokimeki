@@ -25,6 +25,8 @@ export interface GlobalFlags {
   readonly configPath?: string;
   /** Explicit session passcode; host+attach only. Visible in argv by design. */
   readonly passcode?: string;
+  /** Opt-in remote child-shell spawning for `host` (v1.2 additive). */
+  readonly allowSpawn?: boolean;
   /** Remaining argv (without the top-level global flags). */
   readonly rest: readonly string[];
 }
@@ -40,6 +42,7 @@ export function parseGlobalFlags(argv: readonly string[]): GlobalFlags {
   let daemon: boolean | undefined;
   let configPath: string | undefined;
   let passcode: string | undefined;
+  let allowSpawn: boolean | undefined;
   let index = 0;
   while (index < argv.length) {
     const arg = argv[index] ?? "";
@@ -51,6 +54,11 @@ export function parseGlobalFlags(argv: readonly string[]): GlobalFlags {
     }
     if (arg === "--daemon") {
       daemon = true;
+      index += 1;
+      continue;
+    }
+    if (arg === "--allow-spawn") {
+      allowSpawn = true;
       index += 1;
       continue;
     }
@@ -99,6 +107,7 @@ export function parseGlobalFlags(argv: readonly string[]): GlobalFlags {
     ...(daemon === undefined ? {} : { daemon }),
     ...(configPath === undefined ? {} : { configPath }),
     ...(passcode === undefined ? {} : { passcode }),
+    ...(allowSpawn === undefined ? {} : { allowSpawn }),
     rest: argv.slice(index),
   };
 }

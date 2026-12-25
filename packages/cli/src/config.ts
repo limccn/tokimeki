@@ -126,6 +126,10 @@ export interface HostConfig extends CommonConfig {
   readonly sendPaceBytesPerSec: number;
   readonly piTuiMode: PiTuiMode;
   readonly claudeBg: boolean;
+  /** Opt-in remote child-shell spawning (`TOKIMEKI_ALLOW_SPAWN=1`); default false. */
+  readonly allowSpawn: boolean;
+  /** Maximum concurrent spawned child shells (`TOKIMEKI_MAX_SPAWN_CHILDREN`, 1..8). */
+  readonly maxSpawnChildren: number;
 }
 
 export interface AttachConfig extends CommonConfig {
@@ -195,6 +199,9 @@ export const MAX_LOG_VIEW_ROWS = 2000;
 /** @deprecated Use TOKIMEKI_LOG_VIEW_ROWS; kept as a compatibility fallback. */
 export const DEFAULT_LOG_PANEL_ROWS = 8;
 export const MAX_LOG_PANEL_ROWS = 200;
+export const DEFAULT_MAX_SPAWN_CHILDREN = 4;
+export const MIN_SPAWN_CHILDREN = 1;
+export const MAX_SPAWN_CHILDREN_LIMIT = 8;
 
 function requireEnv(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
@@ -728,6 +735,56 @@ function loadCommon(env: NodeJS.ProcessEnv, session: string): CommonConfigParts 
   };
 }
 
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  return host === "localhost" || host === "127.0.0.1" || host === "::1";
+}
+
+/**
+ * Parse and bind optional `TOKIMEKI_TOKIAPI_ORIGIN` to the configured relay URL.
+ *
+ * Ensures an explicit provider origin cannot redirect Host JWT invite requests
+ * to an unrelated host or a mismatched relay.
+ */
+function parseTokiapiOrigin(env: NodeJS.ProcessEnv, relayUrl: string): string | null {
+  const raw = optionalEnv(env, "TOKIMEKI_TOKIAPI_ORIGIN");
+  if (raw === undefined) return null;
+  let provider: URL;
+  let relay: URL;
+  try {
+    provider = new URL(raw);
+    relay = new URL(relayUrl);
+  } catch {
+    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must be a valid URL");
+  }
+  if (provider.username !== "" || provider.password !== "") {
+    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must not contain credentials");
+  }
+  if (provider.search !== "" || provider.hash !== "") {
+    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must not contain a query or fragment");
+  }
+  if (provider.pathname !== "/" && provider.pathname !== "") {
+    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must not contain a path");
+  }
+  if (
+    provider.protocol !== "https:" &&
+    !(provider.protocol === "http:" && isLoopbackHost(provider.hostname))
+  ) {
+    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must use https (http is loopback-only)");
+  }
+  const providerHost = provider.hostname.toLowerCase();
+  const relayHost = relay.hostname.toLowerCase();
+  const sameHost = relayHost === providerHost;
+  const sibling = relayHost === `relay.${providerHost}`;
+  const tokiapiRelay =
+    (providerHost === "tokiapi.app" || providerHost === "stg.tokiapi.app") &&
+    relayHost === "relay.tokiapi.app";
+  if (!(sameHost || sibling || tokiapiRelay)) {
+    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN is not bound to TOKIMEKI_RELAY_URL");
+  }
+  return `${provider.protocol}//${provider.host}`;
+}
+
 export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
   const env = applyConfigEnvelope(inputs.env ?? process.env);
   rejectRetiredNamespaceToken(env);
@@ -789,6 +846,10 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
   }
   const common = loadCommon(env, session);
   common.warnings.push(...warnings);
+  const envTokiapiOrigin = parseTokiapiOrigin(env, common.relayUrl);
+  const tokiapiOrigin = envTokiapiOrigin ?? inputs.storedCredential?.tokiapiOrigin ?? null;
+  const shareProvider: "tokiapi" | "none" =
+    envTokiapiOrigin !== null ? "tokiapi" : (inputs.storedCredential?.shareProvider ?? "none");
   return {
     ...common,
     role: "host",
@@ -811,8 +872,8 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
     windowSize: parseWindowSize(env),
     windowTuiCommands: parseTuiCommandList(env.TOKIMEKI_WINDOW_TUI),
     logViewRows: parseLogViewRows(env, common.warnings),
-    shareProvider: inputs.storedCredential?.shareProvider ?? "none",
-    tokiapiOrigin: inputs.storedCredential?.tokiapiOrigin ?? null,
+    shareProvider,
+    tokiapiOrigin,
     inviteKey: parseEnum(
       "TOKIMEKI_INVITE_KEY",
       optionalEnv(env, "TOKIMEKI_INVITE_KEY"),
@@ -839,6 +900,19 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
       "fullscreen",
     ),
     claudeBg: parseBooleanish("TOKIMEKI_CLAUDE_BG", optionalEnv(env, "TOKIMEKI_CLAUDE_BG"), false),
+    allowSpawn: parseBooleanish(
+      "TOKIMEKI_ALLOW_SPAWN",
+      optionalEnv(env, "TOKIMEKI_ALLOW_SPAWN"),
+      false,
+    ),
+    maxSpawnChildren: (() => {
+      const raw = optionalEnv(env, "TOKIMEKI_MAX_SPAWN_CHILDREN");
+      if (raw === undefined) return DEFAULT_MAX_SPAWN_CHILDREN;
+      return parseInteger("TOKIMEKI_MAX_SPAWN_CHILDREN", raw, {
+        min: MIN_SPAWN_CHILDREN,
+        max: MAX_SPAWN_CHILDREN_LIMIT,
+      });
+    })(),
     secrets: [...common.secrets, hostToken, sessionToken],
   };
 }

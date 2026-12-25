@@ -76,6 +76,42 @@ export type ResizePolicy = (typeof RESIZE_POLICIES)[number];
 export const SIGNAL_KINDS = ["offer", "answer", "ice"] as const;
 export type SignalKind = (typeof SIGNAL_KINDS)[number];
 
+/** Allowlisted shell names accepted by `spawn-shell` (v1.2 additive). */
+export const SPAWN_SHELL_KINDS = [
+  "default",
+  "bash",
+  "zsh",
+  "sh",
+  "fish",
+  "pwsh",
+  "powershell",
+  "cmd",
+] as const;
+export type SpawnShellKind = (typeof SPAWN_SHELL_KINDS)[number];
+
+/** Allowlisted working-directory policies for `spawn-shell` (v1.2 additive). */
+export const SPAWN_CWD_MODES = ["inherit", "home"] as const;
+export type SpawnCwdMode = (typeof SPAWN_CWD_MODES)[number];
+
+/** Machine-readable error codes carried by `spawn-shell-result`. */
+export const SPAWN_ERROR_CODES = [
+  "spawn_disabled",
+  "quota_exceeded",
+  "shell_not_allowed",
+  "cwd_not_allowed",
+  "provider_unavailable",
+  "host_offline",
+  "rate_limited",
+  "spawn_failed",
+] as const;
+export type SpawnErrorCode = (typeof SPAWN_ERROR_CODES)[number];
+
+/** Upper bound for optional human label on `spawn-shell`. */
+export const MAX_SPAWN_LABEL_LENGTH = 64;
+
+/** Upper bound for host-advertised `capabilities.spawn.maxChildren`. */
+export const MAX_SPAWN_CHILDREN = 16;
+
 /**
  * Structured error codes carried by `error` control messages.
  *
