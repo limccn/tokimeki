@@ -50,6 +50,9 @@ const FIELDS: Readonly<Record<string, FieldMapping>> = {
   tunnelFec: { env: "TOKIMEKI_TUNNEL_FEC", kind: "string" },
   tunnelSecret: { env: "TOKIMEKI_TUNNEL_SECRET", kind: "string" },
   passcode: { env: "TOKIMEKI_PASSCODE", kind: "string" },
+  allowSpawn: { env: "TOKIMEKI_ALLOW_SPAWN", kind: "boolean" },
+  maxSpawnChildren: { env: "TOKIMEKI_MAX_SPAWN_CHILDREN", kind: "integer" },
+  tokiapiOrigin: { env: "TOKIMEKI_TOKIAPI_ORIGIN", kind: "string" },
   piTuiMode: { env: "TOKIMEKI_PI_TUI_MODE", kind: "string" },
   claudeBg: { env: "TOKIMEKI_CLAUDE_BG", kind: "boolean" },
 };

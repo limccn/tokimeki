@@ -353,6 +353,34 @@
       "message": { "v": 1, "type": "host-exited", "exitCode": 0, "signal": null }
     },
     {
+      "name": "spawn-shell",
+      "message": {
+        "v": 1,
+        "type": "spawn-shell",
+        "requestId": "req-spawn-1",
+        "from": "viewer-1",
+        "shell": "zsh",
+        "cwd": "inherit",
+        "label": "unit tests"
+      }
+    },
+    {
+      "name": "spawn-shell-result",
+      "message": {
+        "v": 1,
+        "type": "spawn-shell-result",
+        "requestId": "req-spawn-1",
+        "to": "viewer-1",
+        "ok": true,
+        "session": "alice.dev-sh-1",
+        "code": "2356789abcdefghj",
+        "webUrl": "https://tokiapi.app/#t-2356789abcdefghj",
+        "mode": "viewer",
+        "passcodeRequired": false,
+        "expiresAt": "2026-12-26T00:00:00.000Z"
+      }
+    },
+    {
       "name": "agent-task-claim-unknown",
       "message": {
         "v": 1,

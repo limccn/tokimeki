@@ -10,9 +10,13 @@ import {
   MAX_ERROR_MESSAGE_LENGTH,
   MAX_REQUEST_ID_LENGTH,
   MAX_SIGNAL_PAYLOAD_BYTES,
+  MAX_SPAWN_CHILDREN,
+  MAX_SPAWN_LABEL_LENGTH,
   MAX_TERMINAL_DIMENSION,
   PROTOCOL_VERSION,
   SIGNAL_KINDS,
+  SPAWN_CWD_MODES,
+  SPAWN_SHELL_KINDS,
   TRANSPORT_MODES,
   TRANSPORT_STATES,
 } from "./constants.js";
@@ -141,6 +145,21 @@ export const SessionSecurityCapabilitySchema = z.looseObject({
 });
 
 /**
+ * Remote child shell spawning capability (v1.2 additive).
+ *
+ * Hosts only advertise `enabled: true` when explicitly opted in via
+ * `--allow-spawn` / `TOKIMEKI_ALLOW_SPAWN=1` and backed by a share provider
+ * that can issue child invite links. Relays advertise `version: 1`.
+ */
+export const SpawnCapabilitySchema = z.looseObject({
+  version: z.number().int().positive().optional(),
+  enabled: z.boolean().optional(),
+  maxChildren: z.number().int().min(0).max(MAX_SPAWN_CHILDREN).optional(),
+  shells: z.array(z.string().min(1).max(32)).max(16).optional(),
+  cwdModes: z.array(z.string().min(1).max(32)).max(8).optional(),
+});
+
+/**
  * Host-computed session passcode verifier. The plaintext passcode never
  * travels; only the KDF parameters and the derived hash do.
  */
@@ -170,6 +189,8 @@ export const CapabilitiesSchema = z.looseObject({
   peerRelay: PeerRelayCapabilitySchema.optional(),
   /** v1.2 optional session passcode support. */
   sessionSecurity: SessionSecurityCapabilitySchema.optional(),
+  /** v1.2 optional remote child-shell spawning support. */
+  spawn: SpawnCapabilitySchema.optional(),
 });
 
 /** TURN/STUN server entry handed to WebRTC clients. */
@@ -424,6 +445,46 @@ export const HostExitedMessageSchema = z.looseObject({
   signal: z.string().nullable().optional(),
 });
 
+/**
+ * Viewer -> relay -> host: request that an opted-in host spawn a new child
+ * shell session and return a unicast invite via `spawn-shell-result`.
+ *
+ * The relay always overwrites `from` with the authenticated viewer's
+ * `clientId` before forwarding to the host so viewers cannot spoof another
+ * peer's identity.
+ */
+export const SpawnShellMessageSchema = z.looseObject({
+  v: zV1,
+  type: z.literal("spawn-shell"),
+  requestId: z.string().min(1).max(MAX_REQUEST_ID_LENGTH),
+  /** Filled by the relay from the authenticated sender socket when forwarding. */
+  from: zClientId.optional(),
+  shell: z.enum(SPAWN_SHELL_KINDS).default("default"),
+  cwd: z.enum(SPAWN_CWD_MODES).default("inherit"),
+  label: z.string().min(1).max(MAX_SPAWN_LABEL_LENGTH).optional(),
+});
+
+/**
+ * Host -> relay -> requesting viewer (unicast): outcome of a `spawn-shell`
+ * request. Never broadcast to other peers or listeners.
+ */
+export const SpawnShellResultMessageSchema = z.looseObject({
+  v: zV1,
+  type: z.literal("spawn-shell-result"),
+  requestId: z.string().min(1).max(MAX_REQUEST_ID_LENGTH),
+  /** Target viewer clientId; relay verifies the recipient has role `viewer`. */
+  to: zClientId,
+  ok: z.boolean(),
+  session: zSessionId.optional(),
+  code: z.string().min(1).max(64).optional(),
+  webUrl: z.string().min(1).max(2_048).optional(),
+  mode: z.enum(["viewer", "listener"]).optional(),
+  passcodeRequired: z.boolean().optional(),
+  expiresAt: z.string().min(1).max(64).optional(),
+  error: z.string().min(1).max(64).optional(),
+  message: z.string().min(1).max(MAX_ERROR_MESSAGE_LENGTH).optional(),
+});
+
 /** Reserved agent-coordination message types: `agent.<name>`. */
 export const AGENT_MESSAGE_TYPE_PATTERN = /^agent\.[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -471,6 +532,8 @@ export const KNOWN_CONTROL_MESSAGE_TYPES = [
   "pong",
   "error",
   "host-exited",
+  "spawn-shell",
+  "spawn-shell-result",
 ] as const;
 export type KnownControlMessageType = (typeof KNOWN_CONTROL_MESSAGE_TYPES)[number];
 
@@ -495,6 +558,8 @@ export const KnownControlMessageSchema = z.discriminatedUnion("type", [
   PongMessageSchema,
   ErrorMessageSchema,
   HostExitedMessageSchema,
+  SpawnShellMessageSchema,
+  SpawnShellResultMessageSchema,
 ]);
 
 /**
@@ -509,6 +574,7 @@ export type PeerRelayCapability = z.infer<typeof PeerRelayCapabilitySchema>;
 export type SnapshotCapability = z.infer<typeof SnapshotCapabilitySchema>;
 export type TransportsCapability = z.infer<typeof TransportsCapabilitySchema>;
 export type DisplayCapability = z.infer<typeof DisplayCapabilitySchema>;
+export type SpawnCapability = z.infer<typeof SpawnCapabilitySchema>;
 export type ClientDescriptor = z.infer<typeof ClientDescriptorSchema>;
 export type Capabilities = z.infer<typeof CapabilitiesSchema>;
 export type IceServerConfig = z.infer<typeof IceServerConfigSchema>;
@@ -536,6 +602,8 @@ export type PingMessage = z.infer<typeof PingMessageSchema>;
 export type PongMessage = z.infer<typeof PongMessageSchema>;
 export type ErrorMessage = z.infer<typeof ErrorMessageSchema>;
 export type HostExitedMessage = z.infer<typeof HostExitedMessageSchema>;
+export type SpawnShellMessage = z.infer<typeof SpawnShellMessageSchema>;
+export type SpawnShellResultMessage = z.infer<typeof SpawnShellResultMessageSchema>;
 export type AgentMessage = z.infer<typeof AgentMessageSchema>;
 export type KnownControlMessage = z.infer<typeof KnownControlMessageSchema>;
 export type ControlMessage = z.infer<typeof ControlMessageSchema>;
