@@ -304,44 +304,146 @@ function boundedClientDescriptor(
   };
 }
 
-function boundedCapabilities(capabilities: Capabilities | undefined): Capabilities | undefined {
-  const display = capabilities?.display;
-  const spawn = capabilities?.spawn;
+function boundedDisplayCapability(
+  display: Capabilities["display"],
+): Capabilities["display"] | undefined {
+  if (display === undefined) return undefined;
+  return {
+    ...(display.modes === undefined
+      ? {}
+      : { modes: display.modes.slice(0, 16).map((mode) => mode.slice(0, 32)) }),
+    ...(display.fixed === undefined
+      ? {}
+      : { fixed: { cols: display.fixed.cols, rows: display.fixed.rows } }),
+    ...(display.logPanel === undefined ? {} : { logPanel: display.logPanel }),
+    ...(display.terminalQueries === undefined
+      ? {}
+      : { terminalQueries: display.terminalQueries.slice(0, 32) }),
+    // v1.8: peers advertise display.resize = 1 to receive `display-size`.
+    ...(display.resize === undefined ? {} : { resize: display.resize }),
+  };
+}
+
+function boundedSpawnCapability(spawn: Capabilities["spawn"]): Capabilities["spawn"] | undefined {
+  if (spawn === undefined) return undefined;
+  return {
+    ...(spawn.version === undefined ? {} : { version: spawn.version }),
+    ...(spawn.enabled === undefined ? {} : { enabled: spawn.enabled }),
+    ...(spawn.maxChildren === undefined ? {} : { maxChildren: spawn.maxChildren }),
+    ...(spawn.shells === undefined
+      ? {}
+      : { shells: spawn.shells.slice(0, 8).map((shell) => shell.slice(0, 16)) }),
+    ...(spawn.cwdModes === undefined
+      ? {}
+      : { cwdModes: spawn.cwdModes.slice(0, 2).map((mode) => mode.slice(0, 8)) }),
+  };
+}
+
+/**
+ * Compact capability subset stored inside the DO WebSocket attachment (2 KiB
+ * hard limit) and echoed in `welcome` / `presence`. Only hosts may advertise
+ * `spawn` capabilities.
+ */
+function boundedCapabilities(
+  capabilities: Capabilities | undefined,
+  role?: Role,
+): Capabilities | undefined {
+  const display = boundedDisplayCapability(capabilities?.display);
+  const spawn = role === "host" ? boundedSpawnCapability(capabilities?.spawn) : undefined;
   if (display === undefined && spawn === undefined) return undefined;
   return {
-    ...(display === undefined
-      ? {}
+    ...(display === undefined ? {} : { display }),
+    ...(spawn === undefined ? {} : { spawn }),
+  };
+}
+
+/**
+ * Bounded capability projection forwarded to the host in `peer-joined`.
+ * Preserves v1.1 F0 (`transports.fragmentation`), F1/F1.1 (`tunnel`),
+ * F2 (`listener`), and `snapshot` capabilities without bloating the persisted
+ * WebSocket attachment.
+ */
+function boundedPeerJoinedCapabilities(
+  capabilities: Capabilities | undefined,
+  role: Role,
+): Capabilities | undefined {
+  if (capabilities === undefined) return undefined;
+  const display = boundedDisplayCapability(capabilities.display);
+  const spawn = role === "host" ? boundedSpawnCapability(capabilities.spawn) : undefined;
+  const transportsRaw = capabilities.transports;
+  const transports =
+    transportsRaw === undefined
+      ? undefined
       : {
-          display: {
-            ...(display.modes === undefined
-              ? {}
-              : { modes: display.modes.slice(0, 16).map((mode) => mode.slice(0, 32)) }),
-            ...(display.fixed === undefined
-              ? {}
-              : { fixed: { cols: display.fixed.cols, rows: display.fixed.rows } }),
-            ...(display.logPanel === undefined ? {} : { logPanel: display.logPanel }),
-            ...(display.terminalQueries === undefined
-              ? {}
-              : { terminalQueries: display.terminalQueries.slice(0, 32) }),
-            // v1.8: peers advertise display.resize = 1 to receive `display-size`.
-            ...(display.resize === undefined ? {} : { resize: display.resize }),
-          },
-        }),
-    ...(spawn === undefined
-      ? {}
+          ...(transportsRaw.modes === undefined
+            ? {}
+            : { modes: transportsRaw.modes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
+          ...(transportsRaw.fragmentation === undefined
+            ? {}
+            : {
+                fragmentation: {
+                  ...(transportsRaw.fragmentation.version === undefined
+                    ? {}
+                    : { version: transportsRaw.fragmentation.version }),
+                  ...(transportsRaw.fragmentation.maxFrameBytes === undefined
+                    ? {}
+                    : { maxFrameBytes: transportsRaw.fragmentation.maxFrameBytes }),
+                  ...(transportsRaw.fragmentation.maxMessageBytes === undefined
+                    ? {}
+                    : { maxMessageBytes: transportsRaw.fragmentation.maxMessageBytes }),
+                },
+              }),
+        };
+  const tunnelRaw = capabilities.tunnel;
+  const tunnel =
+    tunnelRaw === undefined
+      ? undefined
       : {
-          spawn: {
-            ...(spawn.version === undefined ? {} : { version: spawn.version }),
-            ...(spawn.enabled === undefined ? {} : { enabled: spawn.enabled }),
-            ...(spawn.maxChildren === undefined ? {} : { maxChildren: spawn.maxChildren }),
-            ...(spawn.shells === undefined
-              ? {}
-              : { shells: spawn.shells.slice(0, 16).map((shell) => shell.slice(0, 32)) }),
-            ...(spawn.cwdModes === undefined
-              ? {}
-              : { cwdModes: spawn.cwdModes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
-          },
-        }),
+          ...(tunnelRaw.version === undefined ? {} : { version: tunnelRaw.version }),
+          ...(tunnelRaw.arq === undefined ? {} : { arq: tunnelRaw.arq.slice(0, 32) }),
+          ...(tunnelRaw.fec === undefined
+            ? {}
+            : { fec: tunnelRaw.fec.slice(0, 8).map((mode) => mode.slice(0, 16)) }),
+          ...(tunnelRaw.crypto === undefined ? {} : { crypto: tunnelRaw.crypto.slice(0, 32) }),
+          ...(tunnelRaw.keyMode === undefined ? {} : { keyMode: tunnelRaw.keyMode.slice(0, 32) }),
+          ...(tunnelRaw.maxFrameSize === undefined ? {} : { maxFrameSize: tunnelRaw.maxFrameSize }),
+        };
+  const listenerRaw = capabilities.listener;
+  const listener =
+    listenerRaw === undefined
+      ? undefined
+      : {
+          ...(listenerRaw.modes === undefined
+            ? {}
+            : { modes: listenerRaw.modes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
+        };
+  const snapshotRaw = capabilities.snapshot;
+  const snapshot =
+    snapshotRaw === undefined
+      ? undefined
+      : {
+          ...(snapshotRaw.formats === undefined
+            ? {}
+            : { formats: snapshotRaw.formats.slice(0, 8).map((fmt) => fmt.slice(0, 32)) }),
+          ...(snapshotRaw.maxBytes === undefined ? {} : { maxBytes: snapshotRaw.maxBytes }),
+        };
+  if (
+    display === undefined &&
+    spawn === undefined &&
+    transports === undefined &&
+    tunnel === undefined &&
+    listener === undefined &&
+    snapshot === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(display === undefined ? {} : { display }),
+    ...(spawn === undefined ? {} : { spawn }),
+    ...(transports === undefined ? {} : { transports }),
+    ...(tunnel === undefined ? {} : { tunnel }),
+    ...(listener === undefined ? {} : { listener }),
+    ...(snapshot === undefined ? {} : { snapshot }),
   };
 }
 
@@ -1186,7 +1288,7 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     }
 
     const client = boundedClientDescriptor(hello.client);
-    const displayCapabilities = boundedCapabilities(hello.capabilities);
+    const displayCapabilities = boundedCapabilities(hello.capabilities, role);
     const active: ActiveAttachment = {
       kind: "active",
       clientId: hello.clientId,
@@ -1298,7 +1400,7 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
           type: "peer-joined",
           clientId: active.clientId,
           role: active.role,
-          capabilities: boundedCapabilities(hello.capabilities),
+          capabilities: boundedPeerJoinedCapabilities(hello.capabilities, active.role),
         });
       }
     }
@@ -3029,7 +3131,15 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     try {
       ws.serializeAttachment(attachment);
     } catch {
-      // Closed sockets cannot take attachments; the close handler will clean up.
+      if (ws.readyState === WebSocket.OPEN) {
+        this.logger.warn("attachment_save_failed", {
+          sessionId: this.sessionId,
+          kind: attachment.kind,
+          ...(attachment.kind === "active"
+            ? { clientId: attachment.clientId, role: attachment.role }
+            : {}),
+        });
+      }
     }
   }
 

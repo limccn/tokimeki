@@ -51,4 +51,18 @@ describe("relay logger allowlist", () => {
       spy.mockRestore();
     }
   });
+
+  it("suppresses error, warn, info, and debug logs when TOKIMEKI_LOG_LEVEL=silent", () => {
+    const spy = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const logger = createLogger({ TOKIMEKI_LOG_LEVEL: "silent" });
+      logger.debug("d");
+      logger.info("i");
+      logger.warn("w");
+      logger.error("e");
+      expect(spy).not.toHaveBeenCalled();
+    } finally {
+      spy.mockRestore();
+    }
+  });
 });

@@ -180,4 +180,91 @@ describe("SessionDurableObject spawn-shell routing", () => {
     viewer2.close();
     listener.close();
   });
+
+  it("preserves viewer fragmentation/tunnel capabilities in peer-joined and strips viewer spawn", async () => {
+    const session = "peer-caps-1";
+    const host = await connectWorker(session, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    host.send(
+      helloFor(session, "host", "host-1", {
+        capabilities: {
+          spawn: {
+            enabled: true,
+            maxChildren: 4,
+            shells: [
+              "default",
+              "bash",
+              "zsh",
+              "fish",
+              "sh",
+              "pwsh",
+              "powershell",
+              "cmd",
+              "extra-9",
+            ],
+            cwdModes: ["inherit", "home", "extra-3"],
+          },
+        },
+      }),
+    );
+    await host.waitForType("welcome");
+
+    const viewer = await connectWorker(session, { token: SESSION_TOKEN });
+    viewer.send(
+      helloFor(session, "viewer", "viewer-1", {
+        capabilities: {
+          transports: {
+            modes: ["p2p-direct", "relay"],
+            fragmentation: { version: 1, maxFrameBytes: 16384, maxMessageBytes: 1048576 },
+          },
+          tunnel: {
+            version: 1,
+            arq: "selective-repeat",
+            fec: ["none", "xor"],
+            crypto: "aes-256-gcm",
+            keyMode: "session-token",
+            maxFrameSize: 16384,
+          },
+          spawn: {
+            enabled: true,
+            maxChildren: 8,
+            shells: ["bash"],
+            cwdModes: ["inherit"],
+          },
+        },
+      }),
+    );
+    const welcome = await viewer.waitForType("welcome");
+    const clients = welcome.clients as Array<{
+      clientId: string;
+      capabilities?: { spawn?: { shells?: string[]; cwdModes?: string[] } };
+    }>;
+    const hostClient = clients.find((c) => c.clientId === "host-1");
+    expect(hostClient?.capabilities?.spawn?.shells).toHaveLength(8);
+    expect(hostClient?.capabilities?.spawn?.cwdModes).toHaveLength(2);
+    const viewerClient = clients.find((c) => c.clientId === "viewer-1");
+    expect(viewerClient?.capabilities?.spawn).toBeUndefined();
+
+    const joined = await host.waitForType("peer-joined");
+    expect(joined.capabilities).toMatchObject({
+      transports: {
+        modes: ["p2p-direct", "relay"],
+        fragmentation: { version: 1, maxFrameBytes: 16384, maxMessageBytes: 1048576 },
+      },
+      tunnel: {
+        version: 1,
+        arq: "selective-repeat",
+        fec: ["none", "xor"],
+        crypto: "aes-256-gcm",
+        keyMode: "session-token",
+        maxFrameSize: 16384,
+      },
+    });
+    expect((joined.capabilities as { spawn?: unknown })?.spawn).toBeUndefined();
+
+    host.close();
+    viewer.close();
+  });
 });
