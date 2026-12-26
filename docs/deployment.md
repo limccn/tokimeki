@@ -1,47 +1,28 @@
 # 部署指南
 
-> 状态：v1.2 Host 认证切片已部署到生产 Cloudflare。生产 URL 为
-> `https://relay.tokiapi.app`（Worker `tokimeki-relay`，当前 100% 流量版本
-> `5cda681f-7a42-40a8-9ea9-cf708808ba0a`，2026-11-19 发布：
-> `X-Tokimeki-Token` 头更名、回退 token 与 namespace token 互斥、Host JWT
-> 边缘验签；生产未配置 `TOKIMEKI_JWT_*`，当前为 no-JWT。协议与 DO schema
-> 不变）。
+> 状态（2026-12-26 同步）：生产 URL 为 `https://relay.tokiapi.app`（Worker
+> `tokimeki-relay`），当前已启用 Host/Session JWT（ES256 + JWKS）、静态
+> `TOKIMEKI_NAMESPACE_TOKENS`、边缘 `/ws` per-IP 限速（`TOKIMEKI_WS_IP_LIMIT`
+> 30/60s）、Static Assets 接入站与固定窗口 `display-size` 驱逐（历史演进：
+> `5cda681f` no-JWT → `b4af8f47` 0.1.3 → `93bad9e4` 0.1.4 JWT → `cb651e83`
+> 0.1.5 assets → `c33d88b9` 0.1.8 限速 → `0837c1d7` 0.1.10 `display-size` 驱逐；
+> 详见 `docs/roadmap.md`）。
 >
-> 2026-11-20 生产 0.1.3：部署 Worker 版本 `b4af8f47`（`relay.tokiapi.app`）。
-> `TOKIMEKI_NAMESPACE_TOKENS` 从本地 `~/namespace_token.json` 轮换为
-> `test1`/`test2`/`test3`（值不入库、不写入文档），`TOKIMEKI_MASTER_TOKEN`
-> 同步轮换；namespace 模式生效（三个 token 的 `/auth/whoami` 均返回
-> `authMode=namespace`，master 回退 401，旧 `X-Tokimeki-Master` 401）。
-> 生产 live e2e（relay-only，`E2E_SECRET_CHECK=1`、`E2E_LISTENER=1`，
-> namespace `test1`）全部 PASS：snapshot/input/broadcast/resize/listener/
-> reconnect/relay-only/Ctrl-C/secret scrub。
+> **运维提醒**：`/healthz` 自 `0.1.3` 起仅返回最小状态
+> `{ ok, service, protocolVersion }`；TURN/认证模式诊断请改用鉴权接口
+> `GET /auth/whoami`。生产残留的 `TOKIMEKI_MASTER_TOKEN` 在有效
+> `TOKIMEKI_NAMESPACE_TOKENS` 启用后已失效（记录 `fallback_token_disabled`
+> warning），建议迁移确认后移除。
 >
-> 2026-11-19 生产认证状态：`TOKIMEKI_NAMESPACE_TOKENS` 已轮换为已知的
-> `e2e` namespace token（值不入库、不写入文档）；`TOKIMEKI_MASTER_TOKEN`
-> 仍保留，但因 namespace 模式生效已不再认证 host（relay 记录一次
-> `fallback_token_disabled` warning，迁移完成后应移除该 secret）。旧
-> `X-Tokimeki-Master` 客户端不再能认证 host，CLI 与 relay 必须成对升级。
->
-> 同日生产 live e2e（relay-only、no-JWT、namespace `e2e`）通过三组：
-> 基础 host/viewer/重连/Ctrl-C；host secret 不进入 hosted PTY；只读
-> listener。`/healthz` 正常，`/auth/whoami` 返回
-> `authMode=namespace`/`namespace=e2e`，TURN provider 为 coturn。真实
-> TokiAPI Host/Session JWT↔relay 的**本地**跨仓 e2e 已通过（含 Web 代理与
-> passcode）；生产仍未配置 JWKS/issuer，生产 JWT 部署联调仍 pending。
->
-> 历史（2026-11-16）：v1 生产版本 `1104916c-f188-4cc5-8df6-e34ca557ffae`，
-> 含 v1.1 F2 只读 listener 角色；上一版本
-> `ee53cf15-2acb-45a7-b08f-dd67d70e06d6` 可作为回滚参考，含 host relay
-> 重连修复。
-> `TOKIMEKI_MASTER_TOKEN`、`TOKIMEKI_COTURN_SECRET` 与 `TOKIMEKI_TURN_API_TOKEN`
-> 已通过 `wrangler secret put` 上传；`TOKIMEKI_TURN_KEY_ID` 为 vars（Cloudflare TURN
-> 验证用，当前 provider=coturn 时不生效）。当前 `TOKIMEKI_TURN_PROVIDER=coturn`，
-> `TOKIMEKI_COTURN_URLS` 为 `cn.stun.tokiapi.app` / `stun.tokiapi.app` 共六条；
-> `/healthz` 报告 `turnProvider:"coturn"`、`turnConfigured:true`；生产 TURN-only
-> e2e 通过（`P2P transports: p2p-turn, relay->relay`）。Cloudflare Realtime TURN 已
-> 于 2026-11-13 完成独立验证，Key ID 与 API Token secret 保留但未启用。
-> 2026-11-13 完成 coturn secret 轮换；两台 coturn 均通过 relay-pair 门禁，
-> `stun.tokiapi.app` 的 `external-ip` 已修复（见 §4.1）。
+> 以下为 2026-11-13 ~ 2026-11-20 早期上线历史记录（保留作回滚与演进参考）：
+> - 2026-11-20 生产 0.1.3：部署 Worker 版本 `b4af8f47`（`relay.tokiapi.app`）。
+>   `TOKIMEKI_NAMESPACE_TOKENS` 轮换为 `test1`/`test2`/`test3`（值不入库），
+>   namespace 模式生效（`/auth/whoami` 返回 `authMode=namespace`，master 回退 401，
+>   旧 `X-Tokimeki-Master` 401）。
+> - 2026-11-19 生产 `5cda681f`：`X-Tokimeki-Token` 头更名与 no-JWT live e2e 通过。
+> - 2026-11-16 历史：v1 生产版本 `1104916c`（含 F2 只读 listener），上一版本
+>   `ee53cf15`；2026-11-13 完成 coturn secret 轮换与 Cloudflare Realtime TURN 验证
+>   （当时旧版 `/healthz` 曾报告 `turnProvider`/`turnConfigured`，现已迁至 `/auth/whoami`）。
 > Worker `/healthz`、`/ws/<session>`、SessionDO（SQLite + Hibernation）、TURN 凭据签发、
 > PTY/TUI 托管、共享控制、快照重连与 P2P 路径均已落地；本机 live e2e 1–5 组通过
 > （第 5 组为独立的 host 1006 重连脚本），生产 TURN-only e2e（coturn UDP）与

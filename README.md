@@ -252,7 +252,7 @@ The `0.1.5` CLI adds the user onboarding path:
 - `skills/tokimeki/SKILL.md` with
   `npx skills add limccn/tokimeki --skill tokimeki` (project scope; `-g` for
   global). There is no registry short name. The skill is on `main` and in the
-  release tags; the `v0.1.12` release carries the config-v1/share/tmux updates.
+  release tags; the `v0.1.14` release carries the latest config-v1/share/ACP/spawn updates.
 - `docs/agent-install.md` has a copy-paste install prompt (skill + CLI +
   doctor).
 - `@limccn/tokimeki-dsh` is an independent DeepSeek Harness plugin with
@@ -273,7 +273,8 @@ The relay accepts:
   `X-Tokimeki-Listener: 1`.
 - Optional **session passcode** via `TOKIMEKI_PASSCODE` (6–128 visible ASCII
   chars). The host sends only a PBKDF2-SHA256 verifier; viewers submit the
-  plaintext and the relay locks verification for 30 s after five failures.
+  plaintext and the relay locks verification per IP (5 failures / 60 s → 60 s
+  lock) with a per-session backstop (50 failures / 60 s → 60 s lock).
   This is separate from the TokiAPI session token (6–8 digits).
 
 [TokiAPI](https://github.com/limccn/TokiAPI) can drive the whole flow:
@@ -294,13 +295,14 @@ e2e harnesses (`scripts/e2e/v1.2-cross-repo.mjs`,
 | `tokimeki codex` / `gemini` / `cursor` / `aider` / `opencode` / `goose` / `amp` / `kimi` / `qoder` / `codebuddy` / `zcode` / `omp` | Host a catalog ACP command (`cursor-agent`, `qodercn`, `qoderclicn`, and `cbc` are aliases) |
 | `tokimeki run -- <cmd...>` | Host any TUI/terminal program |
 | `tokimeki host [cmd]` | Host by first argument; no args = claude |
-| `tokimeki login` | Save a host token to `~/.tokimeki/config.json` |
+| `tokimeki login` | Save a host token to `~/.tokimeki/credentials` and set it active |
+| `tokimeki relay list\|current\|use\|refresh\|remove\|import\|purge` | Manage stored host credentials and active relay index |
 | `tokimeki attach [share-url]` | Attach to a hosted session or redeem a TokiAPI invite |
 | `tokimeki attach --listen` | Watch read-only (no input, ACKs, or resizing) |
 | `tokimeki doctor` | Check PTY, config, and relay connectivity |
 | `tokimeki acp list [--detect]` | List ACP commands and read-only PATH detection |
 | `tokimeki history [list\|remove\|clear\|purge --yes]` | Inspect, clear, or purge saved connections |
-| `tokimeki config purge --yes` | Remove saved credentials; keep relay, namespace, and session |
+| `tokimeki config purge --yes` | Remove saved credentials (`credentials`, `relay.json`, `config.json`) and saved session state |
 
 Full command/env reference: [docs/cli.md](docs/cli.md).
 

@@ -99,13 +99,13 @@ the current grid.
 - The proxy already passes unknown text control frames through unchanged, so
   `display-size` reaches the browser once the browser opts in; the proxy must
   not strip or rewrite it.
-- Cross-repo follow-up (TokiAPI, keeps the connection alive across a resize
-  instead of re-attaching): advertise
-  `display: { modes: ["viewport"], resize: 1 }` in the viewer/listener hello,
-  validate `display-size`, resize the xterm.js/FitAddon logical grid, ignore
-  incremental `OUTPUT` until the next matching `SNAPSHOT_TO`, and (viewers
-  only) request a resync if the snapshot does not arrive. Listeners stay
-  read-only and wait for the periodic snapshot.
+- **TokiAPI support (shipped 2026-11-30, prod `bef84690`)**: TokiAPI web
+  viewers and listeners now advertise
+  `display: { modes: ["viewport"], resize: 1 }` in `hello`, handle
+  `display-size` live by resizing the xterm.js/FitAddon logical grid and
+  gating incremental `OUTPUT` until the matching `SNAPSHOT_TO` (with viewer
+  resync fallback), and reconnect on `4000` when needed. Listeners remain
+  read-only and wait for periodic snapshots.
 
 No relay or tokimeki CLI change is needed for a future TokiAPI opt-in.
 

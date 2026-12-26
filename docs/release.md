@@ -112,6 +112,7 @@ npm ci
 npm install --package-lock-only --ignore-scripts
 git diff --exit-code -- package-lock.json
 npm run build
+npm run build:site
 npm run typecheck
 npm run typecheck:relay
 npm run lint

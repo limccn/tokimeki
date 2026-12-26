@@ -306,11 +306,11 @@ env); self-contained v1.4 onboarding e2e:
 - Production deploy/provider/secret changes need explicit user approval.
 - Scan changes for master/session/TURN secrets before committing.
 
-## Known limitations (0.1.13)
+## Known limitations (0.1.14)
 
-- The config-v1/`relay`/default-share surface is unit-tested. The TokiAPI Host
-  JWT share API (`POST /api/tokimeki/host/invite`) and attach-page QR are new;
-  production deploy/verification is a separate, explicit-approval step.
+- The config-v1/`relay`/default-share surface is unit-tested, and the TokiAPI
+  Host JWT share API (`POST /api/tokimeki/host/invite`) and attach-page QR were
+  deployed and verified with `0.1.12` (2026-12-03).
   Interactive QR output requires a real TTY. Daemon/non-TTY hosts create no
   invite and do not print a generated session token; provide
   `TOKIMEKI_SESSION_TOKEN` explicitly for headless attach. `tmux attach` is a
@@ -374,8 +374,9 @@ env); self-contained v1.4 onboarding e2e:
   (`scripts/e2e/v1.2-passcode-e2e.mjs`) covers host verifier, CLI viewer
   passcode success/failure, and the Web proxy first-frame passcode gate.
   Session JWTs have no revocation
-  list (short TTL); passcode lockout is per session and can be triggered by an
-  attacker (documented DoS trade-off). The web viewer itself lives in the
+  list (short TTL); passcode lockout is per IP (5/60s → 60s lock) with a
+  per-session high-threshold backstop (50/60s → 60s lock, 0.1.8+). The web
+  viewer itself lives in the
   TokiAPI repo; tokimeki provides `docs/web-viewer.md` and the e2e harness.
 
 ## Documentation

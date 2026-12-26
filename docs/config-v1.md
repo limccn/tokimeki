@@ -160,8 +160,8 @@ Relay precedence:
 1. explicit env `TOKIMEKI_RELAY_URL`
 2. `--config` relay
 3. `TOKIMEKI_CONFIG` relay
-4. `config.json` relay
-5. active credential relay when no earlier relay
+4. active stored credential relay (overrides `config.json` `TOKIMEKI_RELAY_URL` with a warning)
+5. `config.json` relay when no active stored credential applies
 6. wizard/default hosted relay
 
 Rules:

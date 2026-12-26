@@ -159,7 +159,7 @@ tokimeki attach
 - **`tokimeki login` 与 `tokimeki relay`**：login 从 `TOKIMEKI_TOKEN` 或隐藏
   输入读取 Host JWT / namespace token，验证 whoami 后写入
   `~/.tokimeki/credentials` 并设为 active；`relay list|current|use|refresh|
-  remove|import` 管理已保存 relay，且从不打印 token。拒绝
+  remove|import|purge` 管理已保存 relay，且从不打印 token。拒绝
   `TOKIMEKI_MASTER_TOKEN`。
 - **`tokimeki host`**：按第一个参数分发；无参数 = claude，未知命令/`--` = run。
   全局 flag 必须放在 `host` 之前。
@@ -201,13 +201,14 @@ TokiAPI 代理注入 JWT 并剥离 TURN 凭据。跨仓契约与 e2e 脚本见
 | `tokimeki pi [args...]` | 用 PTY 托管 pi |
 | `tokimeki run -- <cmd...>` | 托管任意 TUI/终端程序 |
 | `tokimeki host [cmd]` | 按第一个参数托管；无参数 = claude |
-| `tokimeki login` | 验证 host token 并写入 `~/.tokimeki/config.json` |
-| `tokimeki attach` | 接入一个已托管会话 |
+| `tokimeki login` | 验证 host token 并写入 `~/.tokimeki/credentials`（设为 active） |
+| `tokimeki relay list\|current\|use\|refresh\|remove\|import\|purge` | 管理已保存的 host 凭证与 active relay 索引 |
+| `tokimeki attach [share-url]` | 接入一个已托管会话或兑换 TokiAPI invite |
 | `tokimeki attach --listen` | 只读观看（无输入、ACK 或尺寸变更） |
 | `tokimeki doctor` | 检查 PTY、配置与 relay 连通性 |
-| `tokimeki acp list [--detect]` | 列出 ACP 命令并做只读 PATH 检测 |
+| `tokimeki acp list [--detect]` | 列出 14 种 ACP 命令并做只读 PATH 检测 |
 | `tokimeki history [list\|remove\|clear\|purge --yes]` | 查看、清除或清理保存的连接记录 |
-| `tokimeki config purge --yes` | 删除保存的凭证；保留 relay、namespace 与 session |
+| `tokimeki config purge --yes` | 删除保存的凭证（`credentials`/`relay.json`/`config.json`）与保存的会话状态 |
 
 完整命令/env 参考：[docs/cli.md](docs/cli.md)。
 

@@ -20,8 +20,9 @@
 > web/代理）、ES256 离线验签 + JWKS 缓存。**Session JWT（v1.2-A）** 已实现：
 > `X-Tokimeki-Session` 的三段式值在 JWT 模式启用时按 `token_use=session`
 > 验签（attach/listen scope、session/namespace 复核、DO hash bypass）。
-> **可选 session passcode（v1.2-D）** 已实现：host 发送 PBKDF2 verifier，
-> viewer/listener 用 `X-Tokimeki-Passcode` 提交，5 次失败锁定 30s。JWT
+> **可选 session passcode（v1.2-D / v1.7 R6）** 已实现：host 发送 PBKDF2
+> verifier，viewer/listener 用 `X-Tokimeki-Passcode` 提交，per-IP 5 次/60s 锁
+> 60s（并有 per-session 50 次/60s 兜底）。JWT
 > `features`/`limits` 读取、付费/白名单以及 per-namespace 日流量/签发次数
 > 聚合仍未实现。
 >
