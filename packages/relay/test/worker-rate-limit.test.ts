@@ -178,6 +178,7 @@ describe("worker /ws per-IP rate limit", () => {
       upgradeRequest("missing-binding", { "cf-connecting-ip": "203.0.113.13" }),
       envWith({
         SESSIONS: forwardedSessions(),
+        TOKIMEKI_LOG_LEVEL: "error",
         TOKIMEKI_WS_IP_LIMIT: undefined,
       }),
     );
@@ -200,6 +201,7 @@ describe("worker /ws per-IP rate limit", () => {
       upgradeRequest("binding-error", { "cf-connecting-ip": "203.0.113.14" }),
       envWith({
         SESSIONS: forwardedSessions(),
+        TOKIMEKI_LOG_LEVEL: "error",
         TOKIMEKI_WS_IP_LIMIT: broken,
       }),
     );
