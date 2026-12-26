@@ -413,6 +413,15 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       "config_invalid",
     );
   }
+  if (globalFlags.allowSpawn && switchCommand !== "host" && switchCommand !== "help") {
+    return fail(
+      new ConfigError(
+        "--allow-spawn is only supported for host commands (claude, pi, run, host, or an ACP command)",
+      ),
+      2,
+      "config_invalid",
+    );
+  }
 
   // The config file is read only inside real command actions: a broken file
   // never breaks local `claude|pi --help|--version` passthrough. Test-injected

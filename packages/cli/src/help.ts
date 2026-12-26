@@ -7,6 +7,8 @@ export const GLOBAL_FLAGS_HELP = [
   "  --config <file>         host-only TokiAPI tokimeki-config.json envelope",
   "  --passcode <value>      session passcode for host and attach (visible in",
   "                          argv; prefer TOKIMEKI_PASSCODE)",
+  "  --allow-spawn           host-only: allow authenticated viewers to spawn",
+  "                          isolated child shells (default off)",
 ].join("\n");
 
 export const AGENT_HARNESS_HELP = [
