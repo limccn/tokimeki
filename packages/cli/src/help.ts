@@ -36,7 +36,7 @@ export const KEY_INPUTS_HELP = [
   "               > TOKIMEKI_CONFIG > ~/.tokimeki/credentials > config.json",
   "               > defaults",
   "  tokimeki login writes ~/.tokimeki/credentials and makes it active;",
-  "  tokimeki relay list|current|use|refresh|remove|import manages stored relays.",
+  "  tokimeki relay list|current|use|refresh|remove|import|purge manages stored relays.",
 ].join("\n");
 
 export const EXAMPLES_HELP = [

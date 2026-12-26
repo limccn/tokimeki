@@ -734,7 +734,9 @@ class AttachSession {
         { id: "status", label: "Refresh status" },
         { id: "show-token", label: "Show/hide session token" },
         { id: "copy-config", label: "Copy viewer config (OSC 52)" },
-        { id: "reconnect", label: "Reconnect / request a fresh snapshot" },
+        ...(this.#listener
+          ? []
+          : [{ id: "reconnect" as const, label: "Reconnect / request a fresh snapshot" }]),
         { id: "disconnect", label: "Disconnect this viewer/listener" },
         ...(this.#config.logLevel === "debug" && this.#config.logViewRows > 0
           ? [{ id: "debug-log", label: "Debug log" }]
@@ -866,12 +868,12 @@ class AttachSession {
         this.#logger.debug("ice refresh requested");
         return;
       case "host": {
-        // A restarted host process resets its output sequence to 0. A listener
-        // that stayed connected across that restart would otherwise reject
-        // every new snapshot as stale (`seq < lastSeq`) and freeze on the old
-        // screen, so rebase on the next snapshot when a host comes online.
-        if (this.#listener && message.online) {
-          this.#logger.debug("host online; resetting listener snapshot sequence");
+        // B2: A restarted host process resets its output sequence to 0. Both
+        // viewers and listeners staying connected across a host restart would
+        // otherwise reject the new snapshot as stale (`seq < lastSeq`) and
+        // freeze on the old screen, so rebase when a host comes online.
+        if (message.online) {
+          this.#logger.debug("host online; resetting snapshot sequence");
           this.#reducer.reset();
         }
         return;

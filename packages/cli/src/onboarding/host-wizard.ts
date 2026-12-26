@@ -311,8 +311,15 @@ async function saveConfigIfRequested(
 ): Promise<{ saved: boolean; warnings: string[] }> {
   const warnings: string[] = [];
   if (deps.saveConfig === false) return { saved: false, warnings };
+  const writesCredentialStore =
+    values.token !== undefined &&
+    values.token.length > 0 &&
+    values.namespace !== undefined &&
+    values.namespace.length > 0;
   const wants = await deps.prompt.confirm({
-    message: "Save these settings to ~/.tokimeki/config.json (0600)?",
+    message: writesCredentialStore
+      ? "Save host credentials to ~/.tokimeki/credentials (0600)?"
+      : "Save these settings to ~/.tokimeki/config.json (0600)?",
     defaultYes: false,
   });
   if (!wants) return { saved: false, warnings };
