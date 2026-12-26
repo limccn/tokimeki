@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import pty from "@homebridge/node-pty-prebuilt-multiarch";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const cli = join(root, "packages/cli/dist/index.js");
+const cli = process.env.E2E_CLI_ENTRY ?? join(root, "packages/cli/dist/index.js");
 const fakeTui = join(root, "scripts/e2e/fake-tui.mjs");
 const timeoutMs = Number(process.env.E2E_TIMEOUT_MS ?? 90_000);
 const dumpDir = process.env.E2E_DUMP_DIR;
