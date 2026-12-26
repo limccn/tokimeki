@@ -26,6 +26,7 @@ tokimeki --interactive claude     # force interactive onboarding (TTY)
 tokimeki --daemon attach          # force daemon/harness mode
 tokimeki --config tokimeki-config.json claude
 tokimeki --passcode <value> attach
+tokimeki --allow-spawn claude     # opt-in remote child shell spawning (>= 0.1.14, default off)
 ```
 
 `--interactive`/`--daemon`/`--config`/`--passcode` after
@@ -96,6 +97,8 @@ explicit TOKIMEKI_* env
 | `TOKIMEKI_P2P_DRAIN_BYTES_PER_SEC` | Opt-in slow-P2P fallback (0.1.8+; unset/`0` off) |
 | `TOKIMEKI_SEND_PACE_BYTES_PER_SEC` | Opt-in host send pacing (0.1.8+; unset/`0` off) |
 | `TOKIMEKI_TUNNEL`, `TOKIMEKI_TUNNEL_FEC`, `TOKIMEKI_TUNNEL_SECRET` | Opt-in P2P TUN profile |
+| `TOKIMEKI_ALLOW_SPAWN`, `TOKIMEKI_MAX_SPAWN_CHILDREN` | Opt-in remote child shell spawning (`1`/1..8, 0.1.14+; default off) |
+| `TOKIMEKI_TOKIAPI_ORIGIN` | Bind TokiAPI origin to `TOKIMEKI_RELAY_URL` for child invite issuance (0.1.14+) |
 
 Never put tokens in argv or URLs. `tokimeki --config` and
 `TOKIMEKI_CONFIG_FILE` take a file path, not a secret; the file itself must be
