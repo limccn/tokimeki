@@ -10,9 +10,11 @@
 >
 > **运维提醒**：`/healthz` 自 `0.1.3` 起仅返回最小状态
 > `{ ok, service, protocolVersion }`；TURN/认证模式诊断请改用鉴权接口
-> `GET /auth/whoami`。生产残留的 `TOKIMEKI_MASTER_TOKEN` 在有效
-> `TOKIMEKI_NAMESPACE_TOKENS` 启用后已失效（记录 `fallback_token_disabled`
-> warning），建议迁移确认后移除。
+> `GET /auth/whoami`。生产 `tokimeki-relay` 残留的 `TOKIMEKI_MASTER_TOKEN`
+> 已于 **2026-12-26** 移除（当前生产仅保留 `TOKIMEKI_NAMESPACE_TOKENS`、
+> `TOKIMEKI_COTURN_SECRET`、`TOKIMEKI_TURN_API_TOKEN`，不再触发
+> `fallback_token_disabled` warning；已验证 `/healthz` 200 与 `/auth/whoami`
+> 无凭证 401）。
 >
 > 以下为 2026-11-13 ~ 2026-11-20 早期上线历史记录（保留作回滚与演进参考）：
 > - 2026-11-20 生产 0.1.3：部署 Worker 版本 `b4af8f47`（`relay.tokiapi.app`）。
@@ -207,6 +209,9 @@ relay 在 Worker 边缘对每个通过 host/JWT/角色校验、即将进入 Sess
 - **owner 观察清单**（不做 live probe）：zone 的 Always Use HTTPS/HSTS/
   Redirect Rule、WAF/Rate Limiting 规则、`TOKIMEKI_SESSION_MAX_TTL_SECONDS`、
   assets 路由与 `_headers`/`_redirects`；记录到本文件与部署检查表。
+  - **2026-12-26 决策记录**：生产 `relay.tokiapi.app` 已在 Worker 侧启用
+    `TOKIMEKI_WS_IP_LIMIT`（30/60s）；历史域名 `lmlh.net` 的 HSTS 与
+    `/ws/*` WAF 兜底规则保留为 owner 按需自管理项，不作为 `v1.8` 发布门禁。
 
 ## 4. TURN / STUN（coturn 优先）
 

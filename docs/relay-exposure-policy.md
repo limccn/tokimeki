@@ -26,6 +26,11 @@
 > `features`/`limits` 读取、付费/白名单以及 per-namespace 日流量/签发次数
 > 聚合仍未实现。
 >
+> **2026-12-26 范围决策（`v1.8` → 未来 `v1.9`）**：JWT `features`/`limits`
+> payload 读取、per-session `turn_enabled` 显式开关、以及 per-namespace 日流量/
+> TURN 签发次数聚合配额**明确延后至未来 `v1.9` 阶段**（待 TokiAPI 契约与产品
+> 方案冻结后再建任务），不纳入 `v1.8` 稳定化或 `v2.0` Go 原生客户端基线门禁。
+>
 > 术语：**namespace** 是隔离、配额与会话前缀的作用域单位。hosted 中它对应
 > TokiAPI 用户/账户，OSS 中对应静态 namespace token；v1.2 JWT claim 已统一为
 > `namespace`，早期 `tenant` 仅作为过渡别名。

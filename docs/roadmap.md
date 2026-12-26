@@ -1,14 +1,16 @@
 # 路线图
 
-> **当前基线（2026-12-26 Track 0/1 完成后同步）**：已发布版本 `v0.1.14`（`main == 48d08c3`，PR #1）；本地 `develop`（`523ca15`）已合入 **Pre-Track 0** + **Track 0 全部 4 项** + **Track 1 CI/Goldens/死代码清理**，**Go v2.0 前置的 3 项合同阻塞已全部清除**（待发 `v0.1.15`；未执行 push/publish/生产部署）。
+> **当前基线（2026-12-26 Track 0/1 全部完成后同步）**：最近已发布 npm 包为 `0.1.14`（`main == 48d08c3`，PR #1）；本地 `develop` 已合入 **Pre-Track 0** + **Track 0 全部 4 项** + **Track 1 全部 3 项**（含生产 `TOKIMEKI_MASTER_TOKEN` 移除与仓库清理），**Go v2.0 前置的 3 项合同阻塞已全部清除**（待统一发版 `0.1.x`；未执行 push/publish）。
 >
-> 本文件区分 **已交付基线（v1.0–v0.1.14）**、**2026-12-22 深度审查（2026-12-26 复核 `v0.1.14` 后仍存在）的差距与回归**，以及调整后的 **分阶段实现路径（Track 0 → Track 3）**。所有待执行规划任务均已同步至 `.trellis/tasks/`（仅规划，未修改生产代码或触发发布/部署）。
+> **版本约定**：本路线图中的里程碑版本（`v1`、`v1.1`–`v1.9`、`v2.0`）代表功能演进阶段，**与 npm 包发布版本（`0.1.x`）相互独立**。下表分别列出“里程碑”与对应的“npm 版本”。
+>
+> 本文件区分 **已交付基线（v1–v1.8.4，npm `0.1.0`–`0.1.14`）**、**2026-12-22 深度审查（2026-12-26 复核 `0.1.14` 后仍存在）的差距与回归**，以及调整后的 **分阶段实现路径（Track 0 → Track 3）**。所有待执行规划任务均已同步至 `.trellis/tasks/`。
 
 ---
 
-## 一、已交付基线总览（v1.0 → v0.1.14）
+## 一、已交付基线总览（v1 → v1.8.4，npm `0.1.0`–`0.1.14`）
 
-| 里程碑 | 版本 | 交付日期 | 核心交付 | 归档任务 |
+| 里程碑 | npm 版本 | 交付日期 | 核心交付 | 归档任务 |
 | --- | --- | --- | --- | --- |
 | **v1 基线** | `0.1.0` | 2026-11-15 | Worker + 每会话 `SessionDO` WS 中继（Hibernation、TTL alarm、心跳、ACK/背压、快照重连）、WebRTC P2P → 自建 coturn → Cloudflare TURN → Relay 回退、`tokimeki claude`/`pi`/`run`/`attach`、协议预留 `TUNNEL 0x06`/`TUNNEL_TO 0x07`/`peerRelay`/`agent.*` 骨架与 SQLite schema | `.trellis/tasks/archive/2026-11/11-12-tokimeki-relay` 等 |
 | **v1.1 传输增强** | `0.1.1`–`0.1.2` | 2026-11-16 | F0（`FRAGMENT` 0x08、P2P 直发快照、ICE 自动刷新与 provider 重试）、F1（P2P-only TUN AEAD + SR-ARQ 窗口 64）、F1.1（XOR FEC 8:1）、F2（只读 `listener` snapshot-only 与 `TOKIMEKI_MAX_LISTENERS`）、F3（`lan=yes\|no` 诊断提示；fan-out 仅设计）、TUI 固定窗口 | `.trellis/tasks/archive/2026-11/11-15-tokimeki-v1-1` 等 |
@@ -25,7 +27,7 @@
 ### Relay 身份 / Namespace 架构基线
 1. **静态 multi-namespace**（OSS 主方案）：`TOKIMEKI_NAMESPACE_TOKENS`，wire 统一 `<namespace>.<slug>`（点号）。
 2. **Host / Session JWT**（Hosted / TokiAPI）：ES256 + JWKS 离线验签；CLI 仅发 `X-Tokimeki-Token`，`Authorization: Bearer` 仅限 web/代理；JWT `features`/`limits` claims 仍为未来项。
-3. **master token 单人回退**：`TOKIMEKI_MASTER_TOKEN` 在有效 `TOKIMEKI_NAMESPACE_TOKENS` 启用后失效（注：生产 relay 仍待清理残留环境变量，见 Track 1）。
+3. **master token 单人回退**：`TOKIMEKI_MASTER_TOKEN` 在有效 `TOKIMEKI_NAMESPACE_TOKENS` 启用后失效（生产 `tokimeki-relay` 残留的 `TOKIMEKI_MASTER_TOKEN` 已于 2026-12-26 移除）。
 
 ---
 
@@ -56,7 +58,7 @@
 
 ## 三、调整后的整体规划与实现路径
 
-### Track 0：`v0.1.15` — 前置代码审查修复、P0/P1 止血与生态同步（✅ 已在本地 `develop` 完成并归档）
+### Track 0：`v1.8` 稳定化与契约修复（npm `0.1.x` 交付，✅ 已在本地 `develop` 完成并归档）
 
 0. **【P0 · 已完成】全仓深度代码审查、Bug 修复与功能设计对齐**（`bbca851`、`3ac2cf7`，已归档 `.trellis/tasks/archive/2026-12/12-26-pre-track0-code-review-bugfix-alignment`）
 1. **【P0 · 已完成】Relay capability 回归修复与 DO 可靠性加固**（`bbca851`、`a48e19b`，已归档 `.trellis/tasks/archive/2026-12/12-22-relay-capability-regression-reliability`）
@@ -66,22 +68,21 @@
 
 ---
 
-### Track 1：`v0.1.16` — CI 矩阵、Protocol Goldens 与生产运维收口
+### Track 1：`v1.8` 工程加固与运维收口（npm `0.1.x` 交付，✅ 已全部完成并归档）
 
 5. **【P2 · 已完成】CI 加固与跨平台测试矩阵**（`69b4309`，已归档 `.trellis/tasks/archive/2026-12/12-22-ci-vitest-plugin-cross-platform`：`develop` 触发、Win/macOS 矩阵、`check:skills`、`npm audit --omit=dev`、`e2e:v1.4`）
 6. **【P2 · 已完成】v2 Protocol Goldens 补齐、TS 类型导出、死代码清理与单测**（`523ca15`，已归档 `.trellis/tasks/archive/2026-12/12-22-monolith-refactor-goldens-tests`：XOR `fec`/`ping`/`hello.passcode`/`display.resize` 向量、`PasscodeVerifier`/`SessionSecurityCapability` 类型导出、移除死代码 `invite.ts`/`buildInviteOverlayLines`、补 `credential-lifecycle.test.ts`）
-7. **【P2 · 待运维执行】生产密钥、Cloudflare 边缘与仓库运维清理**
-   - 任务：`.trellis/tasks/12-22-prod-ops-secret-edge-hygiene`
-   - 范围：涉及生产 Cloudflare secret（`wrangler secret delete TOKIMEKI_MASTER_TOKEN`）与 zone HSTS/WAF 复核，刻意保留人工确认后执行，不自动修改生产。
+7. **【P2 · 已完成】生产密钥、Cloudflare 边缘与仓库运维清理**（已归档 `.trellis/tasks/archive/2026-12/12-22-prod-ops-secret-edge-hygiene`：2026-12-26 已删除生产 `tokimeki-relay` 的 `TOKIMEKI_MASTER_TOKEN` 并通过 `/healthz` 200 与 `/auth/whoami` 401 探活；记录 `lmlh.net` 遗留 HSTS 与 `/ws/*` WAF 兜底为 owner 可选观察项；明确将 Exposure Policy 延后项划归未来 `v1.9`；清理 4 个过期本地分支）
 
 ---
 
-### Track 2：`v1.8` 剩余安全深化（跨仓联合规划，受 TokiAPI 决策门禁控制）
+### Track 2：`v1.8` 剩余安全深化与 `v1.9` 延后项（跨仓联合规划，受 TokiAPI 决策门禁控制）
 
 8. **【P2 / 阻塞中】凭证与会话生命周期加固（R1–R3 + S-02）**
    - 任务：`.trellis/tasks/11-23-v1-8-credential-lifecycle-hardening`（R4 已于 `0.1.11` 落地并经 `0.1.12` Config v1 调整）
    - 阻塞状态：与 `D:/Workspace/cf-ai-gateway/.trellis/tasks/12-02-tokiapi-v1-8-credential-lifecycle` 强绑定；TokiAPI 侧已于 **2026-12-03** 由维护者决定**延后**（产品决策 D1：匿名 invite 撤销句柄 vs 仅 TTL 尚未冻结）。
    - 重启后范围：联合冻结 D1、Session JWT `epoch` + relay `session_meta.viewer_epoch` 驱逐、R3 opaque host/session token 显式轮换、S-02 静态 namespace 与 TokiAPI `namespaceShort` 跨 realm 隔离策略，以及 S-03 `ice-refresh` TURN 节流 / S-04 pending passcode 内存形态评估。
+- **【延后至未来 `v1.9`】Relay Exposure Policy 高级配额与开关**：JWT `features`/`limits` payload 读取、per-session `turn_enabled` 显式开关、以及 per-namespace 日流量/TURN 签发次数聚合配额（见 `docs/relay-exposure-policy.md`），明确不纳入 `v1.8` 稳定化或 `v2.0` Go 基线门禁，待 TokiAPI 契约冻结后再建任务。
 
 ---
 
