@@ -215,7 +215,8 @@ tokimeki relay purge --yes
 ## 9. Portable envelope v1
 
 Host envelope: `version: 1` or omitted, `relayUrl`, `token`, `namespace`,
-`session`, `sessionToken`, optional `passcode`, `windowSize`, `windowTui`.
+`session`, `sessionToken`, optional `passcode`, `windowSize`, `windowTui`,
+`allowSpawn`, `maxSpawnChildren`, `tokiapiOrigin`.
 
 Viewer envelope: `version: 1`, `relayUrl`, `session`, `sessionToken`, `window`.
 

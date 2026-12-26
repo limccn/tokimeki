@@ -1,13 +1,14 @@
-# Web viewer contract (v1.2-C)
+# Web viewer contract (v1.2-C + workspace & spawn-shell)
 
-TokiAPI owns the browser viewer (`/#t-<code>`, xterm.js, WS proxy); tokimeki
-owns the relay side and publishes the wire contract + test vectors here. No
-`web-client` package exists.
+TokiAPI owns the browser workspace (`/tokimeki`) and standalone viewer
+(`/#t-<code>`, xterm.js, WS proxy); tokimeki owns the relay side and publishes
+the wire contract + test vectors here. No `web-client` package exists.
 
 ## 1. Flow
 
 ```text
 Browser  --POST /api/tokimeki/attach {code}-->  TokiAPI
+         <-- 200 { session, mode, passcodeRequired, expiresAt }
          <-- Set-Cookie: tokimeki_attach=<ticket>; HttpOnly; 60s; Path=/api/tokimeki/ws
 Browser  --GET /api/tokimeki/ws (cookie + Origin)--> TokiAPI proxy
          TokiAPI signs a Web Session JWT (300s, scope "attach web" | "listen web")
@@ -21,11 +22,15 @@ The browser never sees a Host JWT or a Session JWT. Every reconnect must first
 expires after 60 s. A 410 means the link is invalid/expired/revoked; stop
 reconnecting.
 
-The ticket cookie is origin-wide (`Path=/api/tokimeki/ws`), so opening two
-different share links in the same browser profile can overwrite the pending
-ticket and consume the wrong one. Treat one active share link per browser
-profile as the supported v1 behavior; a per-invite cookie/query slot is a
-future hardening item.
+The ticket cookie is origin-wide (`Path=/api/tokimeki/ws`). Inside the
+`/tokimeki` multi-session workspace, TokiAPI serializes concurrent
+`POST /api/tokimeki/attach` → WebSocket handshakes through a FIFO attach lock
+so up to 4 concurrent panes (including mixed personal + Anonymous sessions)
+never clobber each other's pending ticket. Opening two separate standalone
+`/#t-<code>` tabs simultaneously can still race on the origin-wide cookie;
+standalone viewers provide an **Open in Workspace** button that hands off via
+fragment-only `/tokimeki#import=<code>` (keeping invite codes out of URL
+queries and server logs).
 
 ## 2. Proxy frame policy
 
@@ -109,7 +114,28 @@ the current grid.
 
 No relay or tokimeki CLI change is needed for a future TokiAPI opt-in.
 
-## 6. Cross-repo e2e
+## 6. Remote shell spawn (`spawn-shell` v1.2, Tokimeki 0.1.14+)
+
+When a root host starts with `--allow-spawn` / `TOKIMEKI_ALLOW_SPAWN=1` and a
+bound `tokiapiOrigin`, the relay echoes its `capabilities.spawn` object
+(`{ version: 1, enabled: true, maxChildren, shells, cwdModes }`) inside
+`welcome.clients[]` and `presence.clients[]`.
+
+- The proxy passes `spawn-shell` and `spawn-shell-result` control frames
+  through unchanged (never broadcasting them).
+- The browser viewer sends `{ v: 1, type: "spawn-shell", requestId, shell, cwd, label? }`.
+  The relay overwrites `from` with the viewer's `clientId`, throttles to 1 per
+  2 s per viewer, and forwards to the host.
+- The host spawns a headless child `HostSession` (inheriting any parent
+  passcode, with `allowSpawn: false`), creates a TokiAPI invite via
+  `POST /api/tokimeki/host/invite`, and replies with unicast
+  `spawn-shell-result` (`{ ok: true, session, code, webUrl, mode, passcodeRequired, expiresAt }`).
+- In `/tokimeki`, the workspace mounts the child card under the same parent
+  workspace, auto-expands the split layout if needed, copies the parent's
+  tab-scoped `sessionStorage` passcode when `passcodeRequired: true`, and
+  connects through the serialized attach lock.
+
+## 7. Cross-repo e2e
 
 `scripts/e2e/v1.2-cross-repo.mjs` (tokimeki) drives the whole chain against
 local servers:

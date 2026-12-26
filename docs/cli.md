@@ -41,6 +41,7 @@ tokimeki --interactive claude     # force interactive onboarding (TTY required)
 tokimeki --daemon attach          # force daemon/harness mode (no prompts)
 tokimeki --config tokimeki-config.json claude
 tokimeki --passcode <value> attach
+tokimeki --allow-spawn claude     # opt-in remote child shell spawning (host only, >= 0.1.14)
 ```
 
 `--passcode` applies to host and attach and must precede the command. The
@@ -420,6 +421,9 @@ Useful host variables:
 | `TOKIMEKI_CONFIG_FILE` | — | Envelope file layer for host commands (same as `--config`); host-only |
 | `TOKIMEKI_ATTACH_URL` | — | Share URL input for `tokimeki attach`; `-` reads one line from stdin |
 | `TOKIMEKI_TOKIAPI_URL` | `https://tokiapi.app` | TokiAPI provider base override for local/test harnesses; https or loopback http only |
+| `TOKIMEKI_TOKIAPI_ORIGIN` | — | Explicit TokiAPI origin (`https://tokiapi.app`, `https://stg.tokiapi.app`, or same-host/sibling origin bound to `TOKIMEKI_RELAY_URL`) enabling `shareProvider=tokiapi` for env/config hosts without stored `relay.json` metadata (required for remote `spawn-shell` invites when not using `tokimeki login`) |
+| `TOKIMEKI_ALLOW_SPAWN` | `0` (off) | Opt-in remote child-shell spawning (`spawn-shell` v1.2, CLI >= 0.1.14). Same as top-level `--allow-spawn` |
+| `TOKIMEKI_MAX_SPAWN_CHILDREN` | `4` | Maximum concurrent spawned child shells per root host (`1..8`) |
 | `TOKIMEKI_CONFIG` | — | Optional JSON config envelope; maps fields to `TOKIMEKI_*` variables; explicit env > `--config` file > this string > `~/.tokimeki/config.json`; JSON only |
 | `TOKIMEKI_TERM` | `xterm-256color` | PTY TERM |
 | `TOKIMEKI_COLORTERM` | `truecolor` | PTY COLORTERM |
@@ -433,6 +437,38 @@ Useful host variables:
 | `TOKIMEKI_TUNNEL_FEC` | `off` | `xor` emits AEAD parity for single-loss recovery |
 | `TOKIMEKI_TUNNEL_SECRET` | — | Optional >=16-byte shared secret for relay-blind tunnel keys |
 | `TOKIMEKI_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error`, `silent` |
+
+### Remote child shell spawning (v1.2, CLI >= 0.1.14, opt-in)
+
+Remote viewers (such as the TokiAPI `/tokimeki` multi-session workspace) can
+request a new shell session from an already-connected root host when the host
+explicitly opts in:
+
+```bash
+export TOKIMEKI_ALLOW_SPAWN=1
+export TOKIMEKI_TOKIAPI_ORIGIN=https://tokiapi.app
+# or pass the global flag: tokimeki --allow-spawn claude
+tokimeki claude
+```
+
+- **Default off:** without `--allow-spawn` / `TOKIMEKI_ALLOW_SPAWN=1`, the host
+  does not advertise `capabilities.spawn` and answers any `spawn-shell` with
+  `spawn_disabled`.
+- **Allowlisted shells & working directory:** requests are restricted to the
+  allowlisted shell kinds (`default`, `bash`, `zsh`, `sh`, `fish`, `pwsh`,
+  `powershell`, `cmd`) actually available on the host OS, and `cwd` is limited
+  to `inherit` (parent host cwd) or `home`.
+- **Bounded & non-nested:** at most `TOKIMEKI_MAX_SPAWN_CHILDREN` (default `4`,
+  `1..8`) active children may run simultaneously. Each child runs as a headless
+  `HostSession` with `allowSpawn: false` (nested spawning from child shells is
+  forbidden) and shuts down cleanly when the parent host exits.
+- **Passcode & invite security:** children automatically inherit the parent's
+  `TOKIMEKI_PASSCODE` (if set). The host calls `POST /api/tokimeki/host/invite`
+  on its bound `tokiapiOrigin` (`tokiapi.app` and `stg.tokiapi.app` are both
+  trusted for `relay.tokiapi.app`) and sends the invite back to the requesting
+  viewer via unicast `spawn-shell-result`; the relay overwrites `from`,
+  throttles requests to 1 per 2 s per viewer, and never broadcasts child
+  invites.
 
 ## Attach from another machine
 
@@ -701,6 +737,7 @@ boundary. Legacy/non-TTY sessions keep the existing stderr behavior.
 | TURN attempt takes ~12 s | Expected when TURN is unreachable; relay takes over |
 | Garbled screen after reconnect | Enable `debug` logs and file an issue with the terminal/OS details |
 | Local terminal not restored | Run `reset`; report the terminal emulator and OS |
+| `spawn-shell` returns `spawn_disabled` / `provider_unavailable` / `quota_exceeded` | Upgrade CLI & relay to `0.1.14+`, start the root host with `--allow-spawn` (or `TOKIMEKI_ALLOW_SPAWN=1`) and a bound `TOKIMEKI_TOKIAPI_ORIGIN` (or `tokimeki login`), or close an existing child shell to free a slot (max `TOKIMEKI_MAX_SPAWN_CHILDREN`, default 4) |
 
 Full relay/TURN deployment: [deploy-cloudflare.md](deploy-cloudflare.md).
 All environment variables: [`.env.example`](../.env.example).
