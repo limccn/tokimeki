@@ -300,6 +300,36 @@
       "message": { "v": 1, "type": "display-size", "cols": 132, "rows": 43 }
     },
     {
+      "name": "hello-host-passcode-and-display-resize",
+      "message": {
+        "v": 1,
+        "type": "hello",
+        "role": "host",
+        "session": "alice.demo",
+        "clientId": "host-1",
+        "protocolVersion": 1,
+        "passcode": {
+          "v": 1,
+          "kdf": "pbkdf2-sha256",
+          "salt": "0123456789abcdef012345",
+          "iterations": 100000,
+          "hash": "0123456789abcdef0123456789abcdef0123456789a"
+        },
+        "capabilities": {
+          "display": { "modes": ["fixed-grid"], "fixed": { "cols": 120, "rows": 40 }, "resize": 1 },
+          "sessionSecurity": { "passcode": 1 },
+          "tunnel": {
+            "version": 1,
+            "arq": "selective-repeat",
+            "fec": ["none", "xor"],
+            "crypto": "aes-256-gcm",
+            "keyMode": "session-token",
+            "maxFrameSize": 16384
+          }
+        }
+      }
+    },
+    {
       "name": "resync",
       "message": { "v": 1, "type": "resync", "fromSeq": "41" }
     },
