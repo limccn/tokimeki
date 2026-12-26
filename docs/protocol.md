@@ -29,6 +29,10 @@
   （reason `display_size`）驱逐未声明者。新尺寸同时写入 host attachment，供晚
   加入的客户端从 `welcome.clients[].capabilities.display.fixed` 读取。不提升
   `v`。
+- v1.2 `spawn-shell` 追加扩展（0.1.14）：`spawn-shell` / `spawn-shell-result`
+  控制消息与 `capabilities.spawn` capability，允许已显式开启（`--allow-spawn`
+  / `TOKIMEKI_ALLOW_SPAWN=1`）的 host 响应已认证 viewer 的请求派生受限子 Shell
+  会话，并将子会话 invite 单播返回给发起请求的 viewer。不提升 `v`。
 - v1 只定义、不实现：`TUNNEL_TO` 应用层隧道定向投递、`tunnel`/`peerRelay`
   capabilities 的 relay 行为、Agent 运行时。收到 `TUNNEL_TO` 时返回 `not_implemented`。
 - 破坏性变更必须提升 `v`。向后兼容的新增字段可以保留 `v: 1`；旧实现必须忽略未知字段。
@@ -140,6 +144,8 @@ v1 的 seq 互通范围是 `0..9007199254740991`（`2^53-1`）。线上字段仍
 | `pong` | 双向 | 无 | `ts`（epoch ms） |
 | `error` | DO → client | `code`, `message` | `requestId`, `retryable`, `details`, `exitCode`, `signal` |
 | `host-exited` | host → DO → clients（含 listener） | 无 | `exitCode`, `signal` |
+| `spawn-shell` | viewer → DO → host | `requestId` | `from`（relay 强制覆写）、`shell`（默认 `"default"`）、`cwd`（默认 `"inherit"`）、`label`（1..64） |
+| `spawn-shell-result` | host → DO → 请求 viewer（单播） | `requestId`, `to`, `ok` | `session`, `code`, `webUrl`, `mode`, `passcodeRequired`, `expiresAt`, `error`, `message` |
 
 字段细节：
 
@@ -174,6 +180,11 @@ v1 的 seq 互通范围是 `0..9007199254740991`（`2^53-1`）。线上字段仍
 - `error.details`：任意 JSON，仅用于诊断。
 - `host-exited.exitCode` / `signal`：可为 `null`。`error{code:"host_exited"}` 也可携带同名字段；客户端必须同时处理这两种表示。
 - `host-exited` 只接受 host 角色发送，relay 将其广播给所有非 host 客户端；viewer/observer 伪造该消息返回 `invalid_role`。relay 会把最近一次 `host-exited` 持久化到 SessionDO；host 退出后才连接/重连的 viewer 在收到 `welcome` 后会立即收到该事件的重放。新 host 上线时清除旧的退出标记。attach 在 P2P 活动时收到退出通知后可短暂延迟（v1 为 300 ms）以排空 DataChannel 上最后一段输出。
+- `spawn-shell` / `spawn-shell-result`（v1.2 追加，0.1.14）：
+  - `spawn-shell` 仅允许 `viewer` 角色发送（`host`/`listener`/`observer`/`agent` 发送返回 `invalid_role`）。`shell` 限于白名单枚举 `default | bash | zsh | sh | fish | pwsh | powershell | cmd`；`cwd` 限于 `inherit | home`；`label` 可选（1..64 字符）。
+  - relay 在转发给 host 前**强制以已认证发送方的 `clientId` 覆写 `from`**，防止 viewer 伪造对端身份；并按每 viewer 实行 2 秒冷却节流（超频时 relay 直接向该 viewer 回复 `spawn-shell-result{ok:false, error:"rate_limited"}`）。若 host 不在线，relay 直接回复 `spawn-shell-result{ok:false, error:"host_offline"}`。
+  - `spawn-shell-result` 仅允许 `host` 角色发送（其他角色返回 `invalid_role`）。relay 仅向 `to` 指定的活跃 **`viewer`** 单播投递，绝不广播给其他 viewer 或 listener。`error` 机器可读错误码枚举：`spawn_disabled`、`quota_exceeded`、`shell_not_allowed`、`cwd_not_allowed`、`provider_unavailable`、`host_offline`、`rate_limited`、`spawn_failed`。
+  - host 侧安全边界：默认关闭（需显式 `--allow-spawn` / `TOKIMEKI_ALLOW_SPAWN=1`）；子会话以 headless `HostSession` 启动、自动继承父会话 passcode，并强制 `allowSpawn: false`（禁止嵌套派生）。
 
 ### 4.3 JSON 中的 u64
 
@@ -196,6 +207,7 @@ v1 的 seq 互通范围是 `0..9007199254740991`（`2^53-1`）。线上字段仍
 | `listener` | `modes: string[]` | v1.1 F2 使用 `snapshot-only`；`safe-boundary` 仍预留 |
 | `peerRelay` | `version`, `roles: string[]` | v1.1 预留 |
 | `sessionSecurity` | `passcode?: number` | v1.2-D：relay 在 `welcome` 广告 `passcode:1`；host 发送 verifier 前必须看到该字段 |
+| `spawn` | `version: 1`, `enabled: boolean`, `maxChildren: number`, `shells: string[]`, `cwdModes: string[]` | v1.2（0.1.14）：开启 `--allow-spawn` 的 host 在 `hello` 中声明远程子 Shell 派生能力及本机白名单 shells；relay 在 `welcome.clients[]`/`presence.clients[]` 中有界回显供 viewer 发现（`maxChildren` 上限 16，CLI 默认 4、范围 1..8） |
 
 所有 capability 的已知字段都是可选的，未知字段/未知值不得导致连接失败。v1 relay 不协商未知 capability，也不得据此改变行为。
 
@@ -246,8 +258,8 @@ F2 的 listener 只声明 `transports.modes: ["relay"]` 与
 
 `clientId`、`role`、`connectedAt`、`lastSeenAt`、`transport`、`client`、`capabilities`
 均可选，时间均为 epoch 毫秒。relay 只回显有界的 `client` 描述与
-`capabilities.display` 子集（不存储未知 capability 大字段），不解释其内容。
-`transport` 的 `mode`/`state` 同 `transport` 消息。
+`capabilities.display` / `capabilities.spawn` 子集（不存储未知 capability 大字段），
+不解释其内容。`transport` 的 `mode`/`state` 同 `transport` 消息。
 
 `IceServerConfig`：
 
@@ -775,7 +787,7 @@ Envelope：
 | `constants.json` | 版本、帧类型值、角色、传输模式、provider、resize policy、错误码、关闭码、限制、正则 |
 | `frames.json` | 每种二进制帧至少一个合法 hex（含 v1.1 `FRAGMENT`）；含空 payload、u64 最大安全值、64 字节 target、非法 fragment header 等边界；`invalid` 数组给出错误码 |
 | `tunnel-records.json` | v1.1 F1 内层记录固定 layout + AEAD AAD 向量（无真实密钥）；`invalid` 数组给出 `invalid_frame` 边界 |
-| `control-messages.json` | 全部 20 种 v1 控制消息（含 v1.1 listener hello、带 `role` 的 `peer-joined`、v1.8 `display-size`）+ 未知 `agent.*` + `not_implemented` 回复 |
+| `control-messages.json` | 全部 22 种 v1 控制消息（含 v1.1 listener hello、带 `role` 的 `peer-joined`、v1.8 `display-size`、v1.2 `spawn-shell` / `spawn-shell-result`）+ 未知 `agent.*` + `not_implemented` 回复 |
 | `handshake.json` | hello → welcome → ice-refresh → ice 的完整 transcript |
 
 测试入口：`packages/protocol/src/goldens.test.ts`：
