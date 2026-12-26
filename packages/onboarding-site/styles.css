@@ -76,8 +76,8 @@ header h1 {
 .meta {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  margin-top: 12px;
+  gap: 8px;
+  margin-top: 14px;
   color: var(--muted);
 }
 
@@ -85,9 +85,25 @@ header h1 {
   margin: 0;
 }
 
+.relay,
+.install {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.meta-key {
+  font-size: 0.85rem;
+  color: var(--placeholder);
+  min-inline-size: 46px;
+}
+
 .relay strong {
   color: var(--accent);
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.94rem;
+  word-break: break-all;
 }
 
 code {
@@ -97,6 +113,64 @@ code {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   padding: 1px 5px;
+}
+
+.install-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-inline-size: 100%;
+  padding: 2px 3px 2px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--code);
+}
+
+.install-pill code {
+  padding: 0;
+  border: 0;
+  background: none;
+  white-space: nowrap;
+  overflow-x: auto;
+  max-inline-size: calc(100vw - 140px);
+  scrollbar-width: none;
+}
+
+.install-pill code::-webkit-scrollbar {
+  display: none;
+}
+
+.copy-inline {
+  flex: none;
+  min-height: 32px;
+  padding: 4px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--raised);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
+}
+
+@media (hover: hover) {
+  .copy-inline:hover {
+    background: var(--raised-hover);
+    border-color: var(--border-strong);
+  }
+}
+
+.sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 
 .tabs {
@@ -138,8 +212,14 @@ code {
   margin: 0 0 4px;
 }
 
+main {
+  margin: 12px 0 28px;
+  padding-top: 18px;
+  border-top: 1px solid var(--border);
+}
+
 section {
-  margin: 18px 0 32px;
+  margin: 0;
 }
 
 h2 {
@@ -196,7 +276,7 @@ h3 {
   place-items: center;
   inline-size: 44px;
   block-size: 44px;
-  margin: 0;
+  margin: -10px -8px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -299,8 +379,13 @@ h3 {
   background: var(--raised);
   color: var(--muted);
   font-size: 0.92em;
+  font-variant-numeric: tabular-nums;
   cursor: pointer;
   white-space: nowrap;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    color 120ms ease-out;
 }
 
 .segment input:checked + span {
@@ -406,6 +491,23 @@ h3 {
   caret-color: var(--accent);
   accent-color: var(--accent);
   font-size: 16px;
+  transition: border-color 120ms ease-out;
+}
+
+select {
+  appearance: none;
+  padding-inline-end: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 14 14' fill='none'%3E%3Cpath d='M3.5 5.25L7 8.75L10.5 5.25' stroke='%23a6afbf' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 12px center;
+  background-size: 14px 14px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  :where(input, select):hover {
+    border-color: var(--border-strong);
+  }
 }
 
 input::placeholder {
@@ -484,16 +586,38 @@ button:disabled {
   display: grid;
   grid-template-columns: 1fr;
   gap: 8px;
-  margin: 16px 0 10px;
+  margin: 18px 0 10px;
 }
 
 .actions button {
   inline-size: 100%;
+  transition:
+    background-color 120ms ease-out,
+    border-color 120ms ease-out,
+    opacity 120ms ease-out;
+}
+
+@media (min-width: 520px) {
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+  }
+
+  .actions button {
+    inline-size: auto;
+  }
+
+  .actions button.primary {
+    padding-inline: 18px;
+  }
 }
 
 .code-field {
   display: grid;
   min-height: 44px;
+  max-height: 240px;
   margin: 8px 0;
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -661,8 +785,22 @@ li {
 }
 
 @media (pointer: coarse) {
+  .copy-inline {
+    min-height: 40px;
+    padding-inline: 12px;
+  }
+
   .code-highlight,
   .code-input {
     font-size: 16px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .copy-inline,
+  .segment span,
+  .actions button,
+  :where(input, select) {
+    transition: none;
   }
 }

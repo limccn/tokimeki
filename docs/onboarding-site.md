@@ -49,11 +49,11 @@ curl -fsS -H 'x-tokimeki-session: dummy' https://relay.tokiapi.app/auth/whoami
 ## What the page does
 
 - Shows the relay URL read-only as `wss://<page host>` (loopback may use
-  `ws://`).
+  `ws://`) alongside a one-click copyable CLI install command.
 - **Host** form: namespace, static host token, session (`<namespace>.<slug>`),
   high-entropy viewer session token, ACP (14 + custom), shell, optional window.
-  Generates a multi-line host command and a downloadable v1
-  `tokimeki-config.json`.
+  Press Enter or click **Generate command** to render an auto-sized multi-line
+  host command and a downloadable v1 `tokimeki-config.json`.
 - **Attach** form: session, session token, viewer/listener, shell. Generates
   `tokimeki attach` (or `--listen`) and a v1 viewer config JSON.
 - Explains that the relay operator issues tokens through
