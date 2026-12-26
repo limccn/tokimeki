@@ -775,3 +775,35 @@ describe("spawn-shell control messages and capabilities", () => {
     );
   });
 });
+
+describe("PasscodeVerifierSchema bounds", () => {
+  const validPasscode = {
+    v: 1,
+    kdf: "pbkdf2-sha256",
+    salt: "a".repeat(22),
+    iterations: 100_000,
+    hash: "b".repeat(43),
+  };
+
+  it("accepts a valid PBKDF2-SHA256 verifier on hello", () => {
+    const parsed = parseControlMessage({ ...minimalHello, role: "host", passcode: validPasscode });
+    expect(parsed.type).toBe("hello");
+    if (parsed.type === "hello") {
+      expect(parsed.passcode).toMatchObject(validPasscode);
+    }
+  });
+
+  it("rejects out-of-range iterations, salt/hash lengths, and unknown kdf", () => {
+    for (const bad of [
+      { ...validPasscode, iterations: 9_999 },
+      { ...validPasscode, iterations: 200_001 },
+      { ...validPasscode, salt: "short" },
+      { ...validPasscode, salt: "a".repeat(65) },
+      { ...validPasscode, hash: "short" },
+      { ...validPasscode, hash: "b".repeat(65) },
+      { ...validPasscode, kdf: "scrypt" },
+    ]) {
+      expectMessageError({ ...minimalHello, role: "host", passcode: bad }, "invalid_message");
+    }
+  });
+});

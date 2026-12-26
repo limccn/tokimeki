@@ -1,6 +1,6 @@
 import { env, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { decodeFrame, encodeFrame, MAX_SIGNAL_PAYLOAD_BYTES } from "@limccn/tokimeki-protocol";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   connectDirect,
@@ -1779,5 +1779,99 @@ describe("SessionDurableObject", () => {
     expect(plainMeta[0]?.namespace_id).toBeNull();
     named.close();
     plain.close();
+  });
+
+  it("keeps viewer attachment under 2 KiB across 120 unacked frames and resets on full ACK (G-01)", async () => {
+    const sessionId = "ack-ring-bounded-1";
+    const host = await openHost(sessionId);
+    const viewer = await openViewer(sessionId, "viewer-1");
+
+    for (let seq = 1; seq <= 120; seq += 1) {
+      host.sendBinary(outputFrame(seq, "x".repeat(64)));
+    }
+    for (let i = 0; i < 120; i += 1) {
+      await viewer.waitForBinary();
+    }
+
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const inspected = await runInDurableObject(stub, async (_instance, state) => {
+      for (const ws of state.getWebSockets()) {
+        const raw = ws.deserializeAttachment() as {
+          role?: string;
+          pendingAcks?: unknown[];
+          unackedBytes?: number;
+        } | null;
+        if (raw?.role === "viewer") {
+          return {
+            serializedBytes: new TextEncoder().encode(JSON.stringify(raw)).byteLength,
+            pendingCount: raw.pendingAcks?.length ?? 0,
+            unackedBytes: raw.unackedBytes ?? 0,
+          };
+        }
+      }
+      return null;
+    });
+    expect(inspected).not.toBeNull();
+    expect(inspected?.serializedBytes).toBeLessThan(2048);
+    expect(inspected?.pendingCount).toBeLessThanOrEqual(24);
+    expect(inspected?.unackedBytes).toBeGreaterThan(0);
+
+    viewer.send({ v: 1, type: "ack", seq: "120" });
+    await vi.waitFor(async () => {
+      const unacked = await runInDurableObject(stub, async (_instance, state) => {
+        for (const ws of state.getWebSockets()) {
+          const raw = ws.deserializeAttachment() as { role?: string; unackedBytes?: number } | null;
+          if (raw?.role === "viewer") return raw.unackedBytes ?? -1;
+        }
+        return -1;
+      });
+      expect(unacked).toBe(0);
+    });
+
+    host.close();
+    viewer.close();
+  });
+
+  it("closes a viewer with slow_consumer (4000) when unacked + dropped bytes hit 8 MiB", async () => {
+    const sessionId = "slow-consumer-hard-limit";
+    const host = await openHost(sessionId);
+    const viewer = await openViewer(sessionId, "viewer-slow");
+
+    // 140 frames * ~64 KiB > 8 MiB hard limit (first ~16 pause, rest accumulate droppedBytes).
+    const chunk = "a".repeat(64 * 1024);
+    for (let seq = 1; seq <= 140; seq += 1) {
+      host.sendBinary(outputFrame(seq, chunk));
+    }
+
+    const err = await viewer.waitForType("error");
+    expect(err.code).toBe("slow_consumer");
+    const closed = await viewer.waitForClose();
+    expect(closed.code).toBe(4000);
+
+    host.close();
+  });
+
+  it("closes a pending socket past hello deadline via alarm without rescheduling a 1ms spin", async () => {
+    const sessionId = "pending-hello-timeout";
+    const pending = await connectWorker(sessionId, {
+      hostToken: MASTER_TOKEN,
+      token: SESSION_TOKEN,
+    });
+    const stub = env.SESSIONS.get(env.SESSIONS.idFromName(sessionId));
+    const remainingAlarm = await runInDurableObject(stub, async (instance, state) => {
+      for (const ws of state.getWebSockets()) {
+        const raw = ws.deserializeAttachment() as { kind?: string; deadline?: number } | null;
+        if (raw?.kind === "pending") {
+          ws.serializeAttachment({ ...raw, deadline: Date.now() - 1000 });
+        }
+      }
+      await instance.alarm?.();
+      return await state.storage.getAlarm();
+    });
+    const err = await pending.waitForType("error");
+    expect(err.code).toBe("unauthorized");
+    const closed = await pending.waitForClose();
+    expect(closed.code).toBe(4001);
+    expect(remainingAlarm).toBeNull();
   });
 });
