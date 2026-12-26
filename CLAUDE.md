@@ -18,20 +18,21 @@ machine. Data can travel over:
 The relay also carries control/signaling, auth, snapshots, ACKs and flow
 control. It is self-hostable on Cloudflare Workers + Durable Objects.
 
-## Release identity (0.1.14)
+## Release identity (0.1.16)
 
-- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.14`.
-- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.14`; the CLI
+- CLI package: `@limccn/tokimeki` (bin `tokimeki`), version `0.1.16`.
+- Protocol package: `@limccn/tokimeki-protocol`, version `0.1.16`; the CLI
   depends on it. Publish protocol **before** the CLI.
 - Relay package `@limccn/tokimeki-relay` is private; deploy with Wrangler, not npm.
 - License: Apache-2.0 (`LICENSE`, `NOTICE`).
 - `npm run release:bump -- <version>` updates the root/workspace versions,
   exact protocol dependencies, and `package-lock.json`; `npm run
   release:check -- <version>` verifies them.
-- Pushing a `v<version>` tag triggers `.github/workflows/release.yml`, which
-  verifies first, then publishes protocol before CLI to npmjs (`NPM_TOKEN`)
-  and GitHub Packages (`GITHUB_TOKEN`), and finally creates the GitHub
-  Release.
+- Merging a PR into `main` with an untagged `package.json` version (or pushing
+  a `v<version>` tag) triggers `.github/workflows/release.yml`, which verifies
+  first, then publishes protocol before CLI to npmjs (`NPM_TOKEN`) and GitHub
+  Packages (`GITHUB_TOKEN`), and finally creates the `v<version>` tag and
+  GitHub Release.
 - Release steps are documented in `docs/release.md`; do not run
   `npm publish`, create tags, or deploy production without explicit user
   authorization.
@@ -306,7 +307,7 @@ env); self-contained v1.4 onboarding e2e:
 - Production deploy/provider/secret changes need explicit user approval.
 - Scan changes for master/session/TURN secrets before committing.
 
-## Known limitations (0.1.14)
+## Known limitations (0.1.16)
 
 - The config-v1/`relay`/default-share surface is unit-tested, and the TokiAPI
   Host JWT share API (`POST /api/tokimeki/host/invite`) and attach-page QR were

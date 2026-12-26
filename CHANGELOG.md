@@ -6,6 +6,52 @@ uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.1.16] - 2026-12-26
+
+> Note: `0.1.15` was intentionally skipped to ship the `v1.8` stabilization
+> (Track 0) and engineering/ops hardening (Track 1) together in `0.1.16`.
+
+### Added
+
+- Cross-language v2 protocol golden fixtures for XOR `fec`, `ping`,
+  `hello.passcode`, and `display.resize`, plus exported TypeScript types
+  `PasscodeVerifier` and `SessionSecurityCapability` in
+  `@limccn/tokimeki-protocol`.
+- CI matrix for `windows-latest` and `macos-latest`, `develop` push trigger,
+  `check:skills`, `npm audit --omit=dev`, and `e2e:v1.4` job.
+- PR-to-`main` automated release trigger in `.github/workflows/release.yml`
+  (automatically detects a new `package.json` version without an existing
+  `v<version>` tag on `main`, verifies, publishes to npmjs + GitHub Packages,
+  and creates the GitHub Release; `v*` tag push remains supported).
+- Dedicated CLI credential-lifecycle unit tests (`credential-lifecycle.test.ts`)
+  and real parser conformance tests for `docs/config-v1` fixtures.
+
+### Fixed
+
+- **Relay P0 regression (since `0.1.7`)**: `SessionDurableObject` now preserves
+  `capabilities.transports.fragmentation` and `capabilities.tunnel` alongside
+  `display` and `spawn` in `peer-joined`, restoring v1.1 F0 DataChannel
+  fragmentation and F1/F1.1 P2P TUN AEAD/ARQ/XOR FEC negotiation.
+- **Relay DO reliability**: bounded WebSocket attachment ACK ring and `spawn`
+  metadata size, serialized first-host ownership and passcode persistence,
+  throttled `last_activity_at` idle-TTL writes, prevented `alarm()` 1 ms spin,
+  and honored `TOKIMEKI_LOG_LEVEL=silent` for error logs.
+- **CLI Config v1 conformance & reliability**: rejected unsupported `version` /
+  legacy `v` keys in `config.json` and `relay.json`, aligned `history.json`
+  with `{ version: 1, entries }`, fixed cross-file lock naming, cleared
+  `TOKIMEKI_SESSION` / `TOKIMEKI_NAMESPACE` on `config purge --yes`, updated
+  `lastUsedAt` on `relay use`, hardened `spawn-shell` origin/JWT/quota/flag
+  validation, reset viewer `seq-reducer` on host online, and omitted the
+  listener no-op reconnect menu item.
+
+### Changed
+
+- Pruned dead `invite.ts` / `buildInviteOverlayLines` overlay code.
+- Synced `docs/deployment.md`, `docs/protocol.md`, `docs/config-v1.md`,
+  `docs/web-viewer.md`, `docs/relay-exposure-policy.md`, `docs/roadmap.md`,
+  `docs/release.md`, `README*.md`, `CLAUDE.md`, and `skills/tokimeki/` to the
+  current `0.1.16` release and clarified roadmap milestones vs npm versions.
+
 ## [0.1.14] - 2026-12-25
 
 ### Added
@@ -654,7 +700,8 @@ First public release.
 > P2P-only AEAD/ARQ tunnel; F1.1 added opt-in XOR parity for single-loss
 > recovery. The 0.1.0 limitation above is kept as the release-time record.
 
-[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.14...HEAD
+[Unreleased]: https://github.com/limccn/tokimeki/compare/v0.1.16...HEAD
+[0.1.16]: https://github.com/limccn/tokimeki/compare/v0.1.14...v0.1.16
 [0.1.14]: https://github.com/limccn/tokimeki/compare/v0.1.13...v0.1.14
 [0.1.13]: https://github.com/limccn/tokimeki/compare/v0.1.12...v0.1.13
 [0.1.12]: https://github.com/limccn/tokimeki/compare/v0.1.11...v0.1.12
