@@ -28,8 +28,20 @@
         everything runs in this tab.
       </p>
       <div class="meta">
-        <p class="relay">relay: <strong id="relay-url">(unavailable)</strong></p>
-        <p class="install">install: <code>npm install -g @limccn/tokimeki@latest</code></p>
+        <p class="relay">
+          <span class="meta-key">relay</span>
+          <strong id="relay-url">(unavailable)</strong>
+        </p>
+        <div class="install">
+          <span class="meta-key">install</span>
+          <div class="install-pill">
+            <code id="install-command">npm install -g @limccn/tokimeki@latest</code>
+            <button type="button" id="install-copy" class="copy-inline" aria-label="Copy install command">
+              Copy
+            </button>
+          </div>
+          <span id="install-copy-status" class="sr-only" aria-live="polite"></span>
+        </div>
       </div>
     </header>
 

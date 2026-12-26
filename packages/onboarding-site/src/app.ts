@@ -103,6 +103,8 @@ function setCodeOutput(id: string, text: string, language: CodeLanguage): void {
   const scroller = highlight.closest<HTMLElement>("pre");
 
   textarea.value = text;
+  const lineCount = text.length === 0 ? 1 : text.split("\n").length;
+  textarea.rows = Math.min(8, Math.max(1, lineCount));
   highlight.replaceChildren();
   if (text.length > 0) {
     for (const token of highlightCode(text, language)) {
@@ -155,6 +157,26 @@ export function start(): void {
     warning.hidden = false;
     setText("secure-warning", error instanceof Error ? error.message : "Unsupported page origin");
   }
+
+  let installCopyTimer: number | null = null;
+  byId("install-copy").addEventListener("click", async () => {
+    const command = byId("install-command").textContent?.trim() ?? "";
+    if (command.length === 0) return;
+    const button = byId<HTMLButtonElement>("install-copy");
+    try {
+      await navigator.clipboard.writeText(command);
+      button.textContent = "Copied";
+      setText("install-copy-status", "Install command copied");
+    } catch {
+      button.textContent = "Copy failed";
+      setText("install-copy-status", "Copy failed; select the install command manually");
+    }
+    if (installCopyTimer !== null) window.clearTimeout(installCopyTimer);
+    installCopyTimer = window.setTimeout(() => {
+      button.textContent = "Copy";
+      installCopyTimer = null;
+    }, 1800);
+  });
 
   addOptions(
     select("host-acp"),
@@ -406,14 +428,28 @@ export function start(): void {
     "host-custom-command",
     "host-window",
   ]) {
-    input(id).addEventListener("input", invalidateHostOutput);
+    const field = input(id);
+    field.addEventListener("input", invalidateHostOutput);
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        byId<HTMLButtonElement>("host-generate").click();
+      }
+    });
   }
   select("host-acp").addEventListener("change", invalidateHostOutput);
   select("host-shell").addEventListener("change", invalidateHostOutput);
   for (const preset of windowPresets) preset.addEventListener("change", invalidateHostOutput);
 
   for (const id of ["attach-session", "attach-token"]) {
-    input(id).addEventListener("input", invalidateAttachOutput);
+    const field = input(id);
+    field.addEventListener("input", invalidateAttachOutput);
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") {
+        event.preventDefault();
+        byId<HTMLButtonElement>("attach-generate").click();
+      }
+    });
   }
   select("attach-shell").addEventListener("change", invalidateAttachOutput);
   input("attach-listener").addEventListener("change", invalidateAttachOutput);
