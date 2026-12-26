@@ -5,7 +5,8 @@
 > `TOKIMEKI_NAMESPACE_TOKENS`、边缘 `/ws` per-IP 限速（`TOKIMEKI_WS_IP_LIMIT`
 > 30/60s）、Static Assets 接入站与固定窗口 `display-size` 驱逐（历史演进：
 > `5cda681f` no-JWT → `b4af8f47` 0.1.3 → `93bad9e4` 0.1.4 JWT → `cb651e83`
-> 0.1.5 assets → `c33d88b9` 0.1.8 限速 → `0837c1d7` 0.1.10 `display-size` 驱逐；
+> 0.1.5 assets → `c33d88b9` 0.1.8 限速 → `0837c1d7` 0.1.10 `display-size` 驱逐
+> → `ab3d3b93` 0.1.16 `peer-joined` F0/F1 能力恢复与 DO 可靠性加固；
 > 详见 `docs/roadmap.md`）。
 >
 > **运维提醒**：`/healthz` 自 `0.1.3` 起仅返回最小状态
