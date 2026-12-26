@@ -613,4 +613,26 @@ describe("tokimeki CLI wiring", () => {
     const code = await main(["node", "tokimeki", "run", "--", "sleep", "1"], deps);
     expect(code).toBe(7);
   });
+
+  it("exits 2 when --allow-spawn is passed to a non-host command and documents it in --help", async () => {
+    const runAttach = vi.fn(async (): Promise<number> => 0);
+    const { deps, stderr } = harness(
+      {
+        TOKIMEKI_RELAY_URL: "https://relay.example",
+        TOKIMEKI_SESSION: "sess-1",
+        TOKIMEKI_SESSION_TOKEN: "tok",
+      },
+      { runAttach },
+    );
+
+    const code = await main(["node", "tokimeki", "--allow-spawn", "attach"], deps);
+    expect(code).toBe(2);
+    expect(runAttach).not.toHaveBeenCalled();
+    expect(stderr()).toContain("--allow-spawn is only supported for host commands");
+
+    const helpHarness = harness({});
+    const helpCode = await main(["node", "tokimeki", "--help"], helpHarness.deps);
+    expect(helpCode).toBe(0);
+    expect(helpHarness.stdout()).toContain("--allow-spawn");
+  });
 });

@@ -5,7 +5,7 @@
  * Tokens, authentication headers, TURN secrets/credentials, terminal payloads,
  * signal payloads, and raw protocol error details are never logged.
  */
-export type LogLevel = "debug" | "info" | "warn" | "error";
+export type LogLevel = "debug" | "info" | "warn" | "error" | "silent";
 
 export type LogValue = string | number | boolean | null | undefined;
 export type LogFields = Record<string, LogValue>;
@@ -22,6 +22,7 @@ const LEVEL_PRIORITY: Record<LogLevel, number> = {
   info: 20,
   warn: 30,
   error: 40,
+  silent: 100,
 };
 
 const ALLOWED_FIELDS = new Set([
@@ -77,7 +78,7 @@ function parseLogLevel(raw: string | undefined): LogLevel {
     case "error":
       return "error";
     case "silent":
-      return "error";
+      return "silent";
     default:
       return "info";
   }

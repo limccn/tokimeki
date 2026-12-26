@@ -1,6 +1,6 @@
 {
   "name": "tokimeki-monorepo",
-  "version": "0.1.14",
+  "version": "0.1.16",
   "private": true,
   "type": "module",
   "description": "Cloudflare Worker relay + P2P terminal sharing for TUI programs",
@@ -25,6 +25,7 @@
     "format": "biome format --write .",
     "release:bump": "node scripts/release/version.mjs bump",
     "release:check": "node scripts/release/version.mjs check",
+    "check:skills": "node scripts/ci/check-skills.mjs",
     "dev:relay": "npm run build && wrangler dev --config packages/relay/wrangler.jsonc",
     "deploy": "npm run build && npm run build:site && wrangler deploy",
     "perf:smoke": "node scripts/perf/cli.mjs --scenario smoke",

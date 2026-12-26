@@ -38,8 +38,13 @@ import {
 } from "../events.js";
 import { inviteKeyLabel } from "../invite.js";
 import { formatError, type Logger, sanitizeLogText } from "../logger.js";
-import { requestHostInvite } from "../onboarding/tokiapi.js";
+import {
+  requestHostInvite,
+  TokiApiError,
+  validateProviderRelayUrl,
+} from "../onboarding/tokiapi.js";
 import { createPasscodeVerifier, type PasscodeVerifier } from "../passcode.js";
+import { looksLikeJwt } from "../persist.js";
 import { TerminalMirror } from "../terminal/mirror.js";
 import { ModeTracker } from "../terminal/mode-tracker.js";
 import { ByteRing } from "../terminal/ring-buffer.js";
@@ -278,7 +283,6 @@ class HostSession {
   readonly #headless: boolean;
   #readyEmitted = false;
   readonly #spawnedChildren = new Map<string, HostSession>();
-  #spawnsInFlight = 0;
   #spawnSequence = 0;
 
   /** Derived once per process; reconnect hellos reuse the same verifier. */
@@ -492,13 +496,22 @@ class HostSession {
   }
 
   #canSpawnChildren(): boolean {
-    return (
-      !this.#headless &&
-      this.#config.allowSpawn &&
-      this.#config.shareProvider === "tokiapi" &&
-      this.#config.tokiapiOrigin !== null &&
-      this.#config.namespace !== null
-    );
+    if (
+      this.#headless ||
+      !this.#config.allowSpawn ||
+      this.#config.shareProvider !== "tokiapi" ||
+      this.#config.tokiapiOrigin === null ||
+      this.#config.namespace === null ||
+      !looksLikeJwt(this.#config.hostToken)
+    ) {
+      return false;
+    }
+    try {
+      validateProviderRelayUrl(this.#config.relayUrl, this.#config.tokiapiOrigin);
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   #writeSessionInfo(): void {
@@ -909,6 +922,9 @@ class HostSession {
           // best effort
         }
       }
+      for (const child of this.#spawnedChildren.values()) {
+        child.stop();
+      }
       this.#pty?.kill();
       this.#client?.stop();
     };
@@ -1278,7 +1294,7 @@ class HostSession {
       reply({ ok: false, error: "spawn_failed", message: "Host session is closing" });
       return;
     }
-    if (this.#spawnedChildren.size + this.#spawnsInFlight >= this.#config.maxSpawnChildren) {
+    if (this.#spawnedChildren.size >= this.#config.maxSpawnChildren) {
       reply({
         ok: false,
         error: "quota_exceeded",
@@ -1325,7 +1341,6 @@ class HostSession {
       secrets: [...this.#config.secrets, childSessionToken],
     };
 
-    this.#spawnsInFlight += 1;
     let child: HostSession | null = null;
     try {
       let resolveReady!: (ok: boolean) => void;
@@ -1357,14 +1372,16 @@ class HostSession {
       const readyTimer = setTimeout(() => resolveReady(false), 10_000);
       const isReady = await readyPromise;
       clearTimeout(readyTimer);
-      if (!isReady || this.#closing) {
+      if (!isReady || this.#closing || !this.#viewers.has(target)) {
         child.stop();
         this.#spawnedChildren.delete(childSessionId);
-        reply({
-          ok: false,
-          error: "spawn_failed",
-          message: "Child shell failed to connect to the relay in time",
-        });
+        if (this.#viewers.has(target)) {
+          reply({
+            ok: false,
+            error: "spawn_failed",
+            message: "Child shell failed to connect to the relay in time",
+          });
+        }
         return;
       }
 
@@ -1374,6 +1391,11 @@ class HostSession {
         allowWeb: true,
         passcodeRequired: childConfig.passcode !== null,
       });
+      if (this.#closing || !this.#viewers.has(target)) {
+        child.stop();
+        this.#spawnedChildren.delete(childSessionId);
+        return;
+      }
       const code = extractInviteCodeFromUrl(grant.webUrl);
       if (code === null) {
         child.stop();
@@ -1403,13 +1425,19 @@ class HostSession {
     } catch (error) {
       child?.stop();
       this.#spawnedChildren.delete(childSessionId);
+      const spawnError =
+        error instanceof TokiApiError
+          ? error.kind === "rate_limited"
+            ? "rate_limited"
+            : error.kind === "unavailable" || error.kind === "network" || error.kind === "server"
+              ? "provider_unavailable"
+              : "spawn_failed"
+          : "spawn_failed";
       reply({
         ok: false,
-        error: "spawn_failed",
+        error: spawnError,
         message: sanitizeLogText(formatError(error)),
       });
-    } finally {
-      this.#spawnsInFlight = Math.max(0, this.#spawnsInFlight - 1);
     }
   }
 

@@ -18,21 +18,29 @@ npx @limccn/tokimeki --help
 ## Quick start
 
 ```bash
-# Host: start a TUI and print a session token
+# Zero-config interactive host (uses default hosted relay anonymously)
+tokimeki claude
+
+# Or save a Host JWT / static namespace token once
+tokimeki login
+tokimeki host claude
+
+# Self-hosted / explicit env host
 TOKIMEKI_RELAY_URL=wss://relay.example.com \
-TOKIMEKI_MASTER_TOKEN=<relay-master-token> \
+TOKIMEKI_TOKEN=<host-token> \
+TOKIMEKI_NAMESPACE=<namespace> \
   tokimeki claude
 
-# Viewer: attach from another machine
+# Viewer: attach via share URL or explicit session token
+tokimeki attach "https://tokiapi.app/#t-<invite-code>"
+# or:
 TOKIMEKI_RELAY_URL=wss://relay.example.com \
-TOKIMEKI_SESSION=<session-name> \
+TOKIMEKI_SESSION=<namespace>.<session> \
 TOKIMEKI_SESSION_TOKEN=<session-token> \
   tokimeki attach
 
-# Check the local PTY and relay configuration
-TOKIMEKI_RELAY_URL=wss://relay.example.com \
-TOKIMEKI_MASTER_TOKEN=<relay-master-token> \
-  tokimeki doctor
+# Check the local PTY, stored credentials, and relay connectivity
+tokimeki doctor
 ```
 
 Full documentation: [github.com/limccn/tokimeki](https://github.com/limccn/tokimeki)

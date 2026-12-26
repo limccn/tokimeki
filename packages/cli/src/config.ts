@@ -746,31 +746,29 @@ function isLoopbackHost(hostname: string): boolean {
  * Ensures an explicit provider origin cannot redirect Host JWT invite requests
  * to an unrelated host or a mismatched relay.
  */
-function parseTokiapiOrigin(env: NodeJS.ProcessEnv, relayUrl: string): string | null {
-  const raw = optionalEnv(env, "TOKIMEKI_TOKIAPI_ORIGIN");
-  if (raw === undefined) return null;
+function validateBoundTokiapiOrigin(raw: string, relayUrl: string, name: string): string {
   let provider: URL;
   let relay: URL;
   try {
     provider = new URL(raw);
     relay = new URL(relayUrl);
   } catch {
-    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must be a valid URL");
+    throw new ConfigError(`${name} must be a valid URL`);
   }
   if (provider.username !== "" || provider.password !== "") {
-    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must not contain credentials");
+    throw new ConfigError(`${name} must not contain credentials`);
   }
   if (provider.search !== "" || provider.hash !== "") {
-    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must not contain a query or fragment");
+    throw new ConfigError(`${name} must not contain a query or fragment`);
   }
   if (provider.pathname !== "/" && provider.pathname !== "") {
-    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must not contain a path");
+    throw new ConfigError(`${name} must not contain a path`);
   }
   if (
     provider.protocol !== "https:" &&
     !(provider.protocol === "http:" && isLoopbackHost(provider.hostname))
   ) {
-    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN must use https (http is loopback-only)");
+    throw new ConfigError(`${name} must use https (http is loopback-only)`);
   }
   const providerHost = provider.hostname.toLowerCase();
   const relayHost = relay.hostname.toLowerCase();
@@ -780,9 +778,15 @@ function parseTokiapiOrigin(env: NodeJS.ProcessEnv, relayUrl: string): string | 
     (providerHost === "tokiapi.app" || providerHost === "stg.tokiapi.app") &&
     relayHost === "relay.tokiapi.app";
   if (!(sameHost || sibling || tokiapiRelay)) {
-    throw new ConfigError("TOKIMEKI_TOKIAPI_ORIGIN is not bound to TOKIMEKI_RELAY_URL");
+    throw new ConfigError(`${name} is not bound to TOKIMEKI_RELAY_URL`);
   }
   return `${provider.protocol}//${provider.host}`;
+}
+
+function parseTokiapiOrigin(env: NodeJS.ProcessEnv, relayUrl: string): string | null {
+  const raw = optionalEnv(env, "TOKIMEKI_TOKIAPI_ORIGIN");
+  if (raw === undefined) return null;
+  return validateBoundTokiapiOrigin(raw, relayUrl, "TOKIMEKI_TOKIAPI_ORIGIN");
 }
 
 export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
@@ -847,9 +851,28 @@ export function loadHostConfig(inputs: HostConfigInputs = {}): HostConfig {
   const common = loadCommon(env, session);
   common.warnings.push(...warnings);
   const envTokiapiOrigin = parseTokiapiOrigin(env, common.relayUrl);
-  const tokiapiOrigin = envTokiapiOrigin ?? inputs.storedCredential?.tokiapiOrigin ?? null;
+  let storedTokiapiOrigin: string | null = null;
+  if (envTokiapiOrigin === null && inputs.storedCredential?.tokiapiOrigin != null) {
+    try {
+      storedTokiapiOrigin = validateBoundTokiapiOrigin(
+        inputs.storedCredential.tokiapiOrigin,
+        common.relayUrl,
+        "stored tokiapiOrigin",
+      );
+    } catch {
+      common.warnings.push(
+        "stored TokiAPI origin is not bound to the credential relay; ignoring stored origin",
+      );
+      storedTokiapiOrigin = null;
+    }
+  }
+  const tokiapiOrigin = envTokiapiOrigin ?? storedTokiapiOrigin;
   const shareProvider: "tokiapi" | "none" =
-    envTokiapiOrigin !== null ? "tokiapi" : (inputs.storedCredential?.shareProvider ?? "none");
+    envTokiapiOrigin !== null
+      ? "tokiapi"
+      : storedTokiapiOrigin !== null
+        ? (inputs.storedCredential?.shareProvider ?? "none")
+        : "none";
   return {
     ...common,
     role: "host",

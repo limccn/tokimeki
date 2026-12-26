@@ -83,6 +83,12 @@ const FLOW_LOW_WATER_BYTES = 256 * 1024;
 const FLOW_HARD_LIMIT_BYTES = 8 * 1024 * 1024;
 const RUNTIME_PAUSE_BUFFERED_BYTES = 4 * 1024 * 1024;
 const ACK_RING_LIMIT = 256;
+/**
+ * Maximum number of pending ACK entries persisted inside a WebSocket's
+ * serialized attachment (Cloudflare DO hard limit is 2 KiB per socket).
+ * The full 256-entry ring lives in-memory while the DO is awake.
+ */
+const PERSISTED_ACK_RING_LIMIT = 24;
 const RESIZE_THROTTLE_MS = 250;
 const RESYNC_THROTTLE_MS = 500;
 const SPAWN_THROTTLE_MS = 2_000;
@@ -304,44 +310,146 @@ function boundedClientDescriptor(
   };
 }
 
-function boundedCapabilities(capabilities: Capabilities | undefined): Capabilities | undefined {
-  const display = capabilities?.display;
-  const spawn = capabilities?.spawn;
+function boundedDisplayCapability(
+  display: Capabilities["display"],
+): Capabilities["display"] | undefined {
+  if (display === undefined) return undefined;
+  return {
+    ...(display.modes === undefined
+      ? {}
+      : { modes: display.modes.slice(0, 16).map((mode) => mode.slice(0, 32)) }),
+    ...(display.fixed === undefined
+      ? {}
+      : { fixed: { cols: display.fixed.cols, rows: display.fixed.rows } }),
+    ...(display.logPanel === undefined ? {} : { logPanel: display.logPanel }),
+    ...(display.terminalQueries === undefined
+      ? {}
+      : { terminalQueries: display.terminalQueries.slice(0, 32) }),
+    // v1.8: peers advertise display.resize = 1 to receive `display-size`.
+    ...(display.resize === undefined ? {} : { resize: display.resize }),
+  };
+}
+
+function boundedSpawnCapability(spawn: Capabilities["spawn"]): Capabilities["spawn"] | undefined {
+  if (spawn === undefined) return undefined;
+  return {
+    ...(spawn.version === undefined ? {} : { version: spawn.version }),
+    ...(spawn.enabled === undefined ? {} : { enabled: spawn.enabled }),
+    ...(spawn.maxChildren === undefined ? {} : { maxChildren: spawn.maxChildren }),
+    ...(spawn.shells === undefined
+      ? {}
+      : { shells: spawn.shells.slice(0, 8).map((shell) => shell.slice(0, 16)) }),
+    ...(spawn.cwdModes === undefined
+      ? {}
+      : { cwdModes: spawn.cwdModes.slice(0, 2).map((mode) => mode.slice(0, 8)) }),
+  };
+}
+
+/**
+ * Compact capability subset stored inside the DO WebSocket attachment (2 KiB
+ * hard limit) and echoed in `welcome` / `presence`. Only hosts may advertise
+ * `spawn` capabilities.
+ */
+function boundedCapabilities(
+  capabilities: Capabilities | undefined,
+  role?: Role,
+): Capabilities | undefined {
+  const display = boundedDisplayCapability(capabilities?.display);
+  const spawn = role === "host" ? boundedSpawnCapability(capabilities?.spawn) : undefined;
   if (display === undefined && spawn === undefined) return undefined;
   return {
-    ...(display === undefined
-      ? {}
+    ...(display === undefined ? {} : { display }),
+    ...(spawn === undefined ? {} : { spawn }),
+  };
+}
+
+/**
+ * Bounded capability projection forwarded to the host in `peer-joined`.
+ * Preserves v1.1 F0 (`transports.fragmentation`), F1/F1.1 (`tunnel`),
+ * F2 (`listener`), and `snapshot` capabilities without bloating the persisted
+ * WebSocket attachment.
+ */
+function boundedPeerJoinedCapabilities(
+  capabilities: Capabilities | undefined,
+  role: Role,
+): Capabilities | undefined {
+  if (capabilities === undefined) return undefined;
+  const display = boundedDisplayCapability(capabilities.display);
+  const spawn = role === "host" ? boundedSpawnCapability(capabilities.spawn) : undefined;
+  const transportsRaw = capabilities.transports;
+  const transports =
+    transportsRaw === undefined
+      ? undefined
       : {
-          display: {
-            ...(display.modes === undefined
-              ? {}
-              : { modes: display.modes.slice(0, 16).map((mode) => mode.slice(0, 32)) }),
-            ...(display.fixed === undefined
-              ? {}
-              : { fixed: { cols: display.fixed.cols, rows: display.fixed.rows } }),
-            ...(display.logPanel === undefined ? {} : { logPanel: display.logPanel }),
-            ...(display.terminalQueries === undefined
-              ? {}
-              : { terminalQueries: display.terminalQueries.slice(0, 32) }),
-            // v1.8: peers advertise display.resize = 1 to receive `display-size`.
-            ...(display.resize === undefined ? {} : { resize: display.resize }),
-          },
-        }),
-    ...(spawn === undefined
-      ? {}
+          ...(transportsRaw.modes === undefined
+            ? {}
+            : { modes: transportsRaw.modes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
+          ...(transportsRaw.fragmentation === undefined
+            ? {}
+            : {
+                fragmentation: {
+                  ...(transportsRaw.fragmentation.version === undefined
+                    ? {}
+                    : { version: transportsRaw.fragmentation.version }),
+                  ...(transportsRaw.fragmentation.maxFrameBytes === undefined
+                    ? {}
+                    : { maxFrameBytes: transportsRaw.fragmentation.maxFrameBytes }),
+                  ...(transportsRaw.fragmentation.maxMessageBytes === undefined
+                    ? {}
+                    : { maxMessageBytes: transportsRaw.fragmentation.maxMessageBytes }),
+                },
+              }),
+        };
+  const tunnelRaw = capabilities.tunnel;
+  const tunnel =
+    tunnelRaw === undefined
+      ? undefined
       : {
-          spawn: {
-            ...(spawn.version === undefined ? {} : { version: spawn.version }),
-            ...(spawn.enabled === undefined ? {} : { enabled: spawn.enabled }),
-            ...(spawn.maxChildren === undefined ? {} : { maxChildren: spawn.maxChildren }),
-            ...(spawn.shells === undefined
-              ? {}
-              : { shells: spawn.shells.slice(0, 16).map((shell) => shell.slice(0, 32)) }),
-            ...(spawn.cwdModes === undefined
-              ? {}
-              : { cwdModes: spawn.cwdModes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
-          },
-        }),
+          ...(tunnelRaw.version === undefined ? {} : { version: tunnelRaw.version }),
+          ...(tunnelRaw.arq === undefined ? {} : { arq: tunnelRaw.arq.slice(0, 32) }),
+          ...(tunnelRaw.fec === undefined
+            ? {}
+            : { fec: tunnelRaw.fec.slice(0, 8).map((mode) => mode.slice(0, 16)) }),
+          ...(tunnelRaw.crypto === undefined ? {} : { crypto: tunnelRaw.crypto.slice(0, 32) }),
+          ...(tunnelRaw.keyMode === undefined ? {} : { keyMode: tunnelRaw.keyMode.slice(0, 32) }),
+          ...(tunnelRaw.maxFrameSize === undefined ? {} : { maxFrameSize: tunnelRaw.maxFrameSize }),
+        };
+  const listenerRaw = capabilities.listener;
+  const listener =
+    listenerRaw === undefined
+      ? undefined
+      : {
+          ...(listenerRaw.modes === undefined
+            ? {}
+            : { modes: listenerRaw.modes.slice(0, 8).map((mode) => mode.slice(0, 32)) }),
+        };
+  const snapshotRaw = capabilities.snapshot;
+  const snapshot =
+    snapshotRaw === undefined
+      ? undefined
+      : {
+          ...(snapshotRaw.formats === undefined
+            ? {}
+            : { formats: snapshotRaw.formats.slice(0, 8).map((fmt) => fmt.slice(0, 32)) }),
+          ...(snapshotRaw.maxBytes === undefined ? {} : { maxBytes: snapshotRaw.maxBytes }),
+        };
+  if (
+    display === undefined &&
+    spawn === undefined &&
+    transports === undefined &&
+    tunnel === undefined &&
+    listener === undefined &&
+    snapshot === undefined
+  ) {
+    return undefined;
+  }
+  return {
+    ...(display === undefined ? {} : { display }),
+    ...(spawn === undefined ? {} : { spawn }),
+    ...(transports === undefined ? {} : { transports }),
+    ...(tunnel === undefined ? {} : { tunnel }),
+    ...(listener === undefined ? {} : { listener }),
+    ...(snapshot === undefined ? {} : { snapshot }),
   };
 }
 
@@ -480,6 +588,8 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
   private purged = false;
   /** Pending trailing-resize timers, keyed by viewer socket. */
   private readonly resizeTimers = new Map<WebSocket, ReturnType<typeof setTimeout>>();
+  /** Full in-memory ACK ring per viewer socket (attachment persists only a bounded tail). */
+  private readonly ackRings = new Map<WebSocket, PendingAck[]>();
   /** Authoritative relayed-byte counter while this DO instance is awake. */
   private sessionBytes = 0;
   /** Bytes counted since the last `relay_bytes` flush. */
@@ -986,7 +1096,10 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       await this.purgeSession("absolute_ttl");
       return;
     }
-    if (!(await this.serializeAuth(() => this.handlePasscode(ws, role, hello, pending, now)))) {
+    if (
+      role !== "host" &&
+      !(await this.serializeAuth(() => this.handlePasscode(ws, role, hello, pending, now)))
+    ) {
       return;
     }
 
@@ -1159,12 +1272,32 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
           );
           return;
         }
+        // G-02: another same-token host may have activated while awaiting
+        // constantTimeEqualHex; enforce single-active-host invariant.
+        const racingHost = this.findHost();
+        if (racingHost !== null) {
+          if (racingHost.att.clientId === hello.clientId) {
+            this.supersedeSocket(racingHost, "host-reconnect");
+          } else {
+            this.closeWithError(
+              ws,
+              "duplicate_client_id",
+              "a host is already online for this session",
+              CLOSE_CODES.invalidMessage,
+            );
+            return;
+          }
+        }
         latestMeta = created;
       } else if (replacedSocket !== null) {
         this.supersedeSocket(
           replacedSocket,
           replacedSocket.att.role === "host" ? "host-reconnect" : "host-takeover",
         );
+      }
+      // G-03: persist or verify host passcode only after session ownership settles.
+      if (!(await this.serializeAuth(() => this.handlePasscode(ws, role, hello, pending, now)))) {
+        return;
       }
       // A legacy row created before absolute TTLs existed gets one full window
       // on its next host hello; once set it is never extended again.
@@ -1186,7 +1319,7 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     }
 
     const client = boundedClientDescriptor(hello.client);
-    const displayCapabilities = boundedCapabilities(hello.capabilities);
+    const displayCapabilities = boundedCapabilities(hello.capabilities, role);
     const active: ActiveAttachment = {
       kind: "active",
       clientId: hello.clientId,
@@ -1298,7 +1431,7 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
           type: "peer-joined",
           clientId: active.clientId,
           role: active.role,
-          capabilities: boundedCapabilities(hello.capabilities),
+          capabilities: boundedPeerJoinedCapabilities(hello.capabilities, active.role),
         });
       }
     }
@@ -1456,14 +1589,20 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       this.sendControl(ws, errorMessage("invalid_message", "ack seq is not a safe u64"));
       return;
     }
+    const ring = this.getAckRing(ws, att);
     for (;;) {
-      const head = att.pendingAcks[0];
+      const head = ring[0];
       if (head === undefined || head.seq > ackSeq) {
         break;
       }
-      att.pendingAcks.shift();
+      ring.shift();
       att.unackedBytes = Math.max(0, att.unackedBytes - head.bytes);
     }
+    if (ackSeq >= att.lastSentSeq) {
+      ring.length = 0;
+      att.unackedBytes = 0;
+    }
+    att.pendingAcks = ring.slice(-PERSISTED_ACK_RING_LIMIT);
     att.lastAckedSeq = Math.max(att.lastAckedSeq, ackSeq);
     if (
       att.paused &&
@@ -2194,15 +2333,17 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     if (!this.sendBinary(viewerWs, bytes)) {
       return;
     }
+    const ring = this.getAckRing(viewerWs, att);
     att.lastSentSeq = Math.max(att.lastSentSeq, seq);
-    att.pendingAcks.push({ seq, bytes: bytes.byteLength });
+    ring.push({ seq, bytes: bytes.byteLength });
     att.unackedBytes += bytes.byteLength;
-    while (att.pendingAcks.length > ACK_RING_LIMIT) {
-      const evicted = att.pendingAcks.shift();
+    while (ring.length > ACK_RING_LIMIT) {
+      const evicted = ring.shift();
       if (evicted !== undefined) {
         att.unackedBytes = Math.max(0, att.unackedBytes - evicted.bytes);
       }
     }
+    att.pendingAcks = ring.slice(-PERSISTED_ACK_RING_LIMIT);
 
     const buffered = bufferedAmountOf(viewerWs);
     if (att.unackedBytes + att.droppedBytes >= FLOW_HARD_LIMIT_BYTES) {
@@ -2460,6 +2601,7 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       clearTimeout(resizeTimer);
       this.resizeTimers.delete(ws);
     }
+    this.ackRings.delete(ws);
     const attachment = readAttachment(ws);
     if (attachment === null || attachment.kind !== "active") {
       if (!this.purged) {
@@ -2548,9 +2690,11 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
 
   override async alarm(): Promise<void> {
     const now = Date.now();
+    const expiredPending = new Set<WebSocket>();
     for (const ws of this.ctx.getWebSockets()) {
       const attachment = readAttachment(ws);
       if (attachment !== null && attachment.kind === "pending" && attachment.deadline <= now) {
+        expiredPending.add(ws);
         this.closeWithError(
           ws,
           "unauthorized",
@@ -2594,13 +2738,16 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
       }
     }
 
-    await this.rescheduleAlarm();
+    await this.rescheduleAlarm(expiredPending);
   }
 
-  private async rescheduleAlarm(): Promise<void> {
+  private async rescheduleAlarm(excludePending?: ReadonlySet<WebSocket>): Promise<void> {
     const now = Date.now();
     const deadlines: number[] = [];
     for (const ws of this.ctx.getWebSockets()) {
+      if (excludePending?.has(ws)) {
+        continue;
+      }
       const attachment = readAttachment(ws);
       if (
         ws.readyState === WebSocket.OPEN &&
@@ -2698,20 +2845,30 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     }
   }
 
+  private getAckRing(ws: WebSocket, att: ActiveAttachment): PendingAck[] {
+    let ring = this.ackRings.get(ws);
+    if (ring === undefined) {
+      ring = [...att.pendingAcks];
+      this.ackRings.set(ws, ring);
+    }
+    return ring;
+  }
+
   private touch(ws: WebSocket, att: ActiveAttachment, now: number): void {
     att.lastSeenAt = now;
     this.saveAttachment(ws, att);
     if (this.purged) {
       return;
     }
+    // G-04: avoid per-frame SQLite write amplification when idle TTL is off.
+    if (sessionIdleTtlSeconds(this.env) <= 0) {
+      return;
+    }
     updateLastActivity(this.ctx.storage.sql, now);
     // Rescheduling on every message would be one SQLite write per frame; the
     // alarm re-reads `last_activity_at` when it fires, so a throttled trailing
     // reschedule is enough to move the idle deadline forward.
-    if (
-      sessionIdleTtlSeconds(this.env) > 0 &&
-      now - this.lastIdleScheduleAt >= IDLE_RESCHEDULE_INTERVAL_MS
-    ) {
+    if (now - this.lastIdleScheduleAt >= IDLE_RESCHEDULE_INTERVAL_MS) {
       this.lastIdleScheduleAt = now;
       // Trailing reschedule only; the next alarm re-reads `last_activity_at`,
       // so a dropped scheduling attempt cannot expire an active session.
@@ -3029,7 +3186,15 @@ export class SessionDurableObject extends DurableObject<RelayEnv> {
     try {
       ws.serializeAttachment(attachment);
     } catch {
-      // Closed sockets cannot take attachments; the close handler will clean up.
+      if (ws.readyState === WebSocket.OPEN) {
+        this.logger.warn("attachment_save_failed", {
+          sessionId: this.sessionId,
+          kind: attachment.kind,
+          ...(attachment.kind === "active"
+            ? { clientId: attachment.clientId, role: attachment.role }
+            : {}),
+        });
+      }
     }
   }
 

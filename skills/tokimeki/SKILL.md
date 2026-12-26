@@ -282,8 +282,10 @@ suppresses the interactive invite prompt.
 ## Saved config and purge
 
 On tokimeki >= 0.1.11, saved config/history may carry
-`expiresAt`/`credentialKind`/`savedAt`. An expired saved credential is ignored
-with a warning and never printed; do not re-enable it by hand.
+`expiresAt`/`credentialKind`/`savedAt`. An expired legacy `config.json`
+credential is ignored with a warning and never printed; on `>= 0.1.12`,
+`relay.json` `expiresAt` is display-only (the relay remains authoritative). Do
+not re-enable expired tokens by hand.
 
 - On tokimeki >= 0.1.12, `tokimeki config purge --yes` also purges
   `~/.tokimeki/credentials` and `~/.tokimeki/relay.json`; it removes the saved
@@ -306,7 +308,8 @@ with a warning and never printed; do not re-enable it by hand.
 - Exit codes: `0` success, `1` runtime/connection, `2` configuration/usage.
 - `tokimeki --help` is the authoritative command/flag/env contract; check it
   before assuming a newer command or switch exists. `tokimeki host --help`,
-  `tokimeki attach --help`, and `tokimeki login --help` cover the details.
+  `tokimeki attach --help`, `tokimeki login --help`, and `tokimeki relay --help`
+  cover the details.
 
 ## Safety
 

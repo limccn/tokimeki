@@ -159,7 +159,7 @@ tokimeki attach
 - **`tokimeki login` 与 `tokimeki relay`**：login 从 `TOKIMEKI_TOKEN` 或隐藏
   输入读取 Host JWT / namespace token，验证 whoami 后写入
   `~/.tokimeki/credentials` 并设为 active；`relay list|current|use|refresh|
-  remove|import` 管理已保存 relay，且从不打印 token。拒绝
+  remove|import|purge` 管理已保存 relay，且从不打印 token。拒绝
   `TOKIMEKI_MASTER_TOKEN`。
 - **`tokimeki host`**：按第一个参数分发；无参数 = claude，未知命令/`--` = run。
   全局 flag 必须放在 `host` 之前。
@@ -201,13 +201,14 @@ TokiAPI 代理注入 JWT 并剥离 TURN 凭据。跨仓契约与 e2e 脚本见
 | `tokimeki pi [args...]` | 用 PTY 托管 pi |
 | `tokimeki run -- <cmd...>` | 托管任意 TUI/终端程序 |
 | `tokimeki host [cmd]` | 按第一个参数托管；无参数 = claude |
-| `tokimeki login` | 验证 host token 并写入 `~/.tokimeki/config.json` |
-| `tokimeki attach` | 接入一个已托管会话 |
+| `tokimeki login` | 验证 host token 并写入 `~/.tokimeki/credentials`（设为 active） |
+| `tokimeki relay list\|current\|use\|refresh\|remove\|import\|purge` | 管理已保存的 host 凭证与 active relay 索引 |
+| `tokimeki attach [share-url]` | 接入一个已托管会话或兑换 TokiAPI invite |
 | `tokimeki attach --listen` | 只读观看（无输入、ACK 或尺寸变更） |
 | `tokimeki doctor` | 检查 PTY、配置与 relay 连通性 |
-| `tokimeki acp list [--detect]` | 列出 ACP 命令并做只读 PATH 检测 |
+| `tokimeki acp list [--detect]` | 列出 14 种 ACP 命令并做只读 PATH 检测 |
 | `tokimeki history [list\|remove\|clear\|purge --yes]` | 查看、清除或清理保存的连接记录 |
-| `tokimeki config purge --yes` | 删除保存的凭证；保留 relay、namespace 与 session |
+| `tokimeki config purge --yes` | 删除保存的凭证（`credentials`/`relay.json`/`config.json`）与保存的会话状态 |
 
 完整命令/env 参考：[docs/cli.md](docs/cli.md)。
 
@@ -302,10 +303,10 @@ relay、ICE 凭据到期前自动刷新、TURN provider 失败后重试一次再
 
 ## 状态
 
-`0.1.14` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新、0.1.13 ACP 扩展与 F12 TokiAPI 分享页、0.1.14 可选远程派生子 shell（`spawn-shell` v1.2、`--allow-spawn`、`TOKIMEKI_TOKIAPI_ORIGIN` 与 Relay 单播防伪造路由），以及 config v1/零配置表面（匿名优先 host、`tokimeki login`、`tokimeki relay`、`tokimeki host`、`--passcode`、TTY 默认 share URL/二维码、version 1 信封、agent/harness help）。从
+`0.1.16` — 当前发布版本。包含 v1.2 托管认证、v1.4 CLI onboarding/ACP/F12 菜单/no-JWT 站点、v1.5 agent skill 与独立 `@limccn/tokimeki-dsh` 插件、0.1.7 安全加固、v1.7 硬化（慢 P2P 退回/发送节奏、relay per-IP 边缘限速、opaque token/passcode 锁限、CLI 429 上限）、v1.8 固定网格实时 resize（`display-size` + `display.resize`）、post-0.1.9 F12 更新、0.1.13 ACP 扩展与 F12 TokiAPI 分享页、0.1.14 可选远程派生子 shell（`spawn-shell` v1.2、`--allow-spawn`、`TOKIMEKI_TOKIAPI_ORIGIN` 与 Relay 单播防伪造路由）、0.1.16 `peer-joined` F0/F1 能力恢复与 Config v1/Relay DO/CLI 可靠性修复及 v2 协议黄金向量，以及 config v1/零配置表面（匿名优先 host、`tokimeki login`、`tokimeki relay`、`tokimeki host`、`--passcode`、TTY 默认 share URL/二维码、version 1 信封、agent/harness help）。从
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) 安装（同时镜像到 GitHub
 Packages，见 [docs/release.md](docs/release.md)），或查看
-[v0.1.14 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.14)。
+[v0.1.16 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.16)。
 P2P 直连是尽力而为；TURN 或 Worker relay 是可靠回退。已知限制与 v1.1
 功能演进见 [CHANGELOG.md](CHANGELOG.md) 与 [`CLAUDE.md`](CLAUDE.md)。
 

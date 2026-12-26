@@ -28,6 +28,34 @@
         "nonceHex": "ffffffffffffffffffffffff"
       },
       "ciphertextHex": "00000000000000000000000000000000"
+    },
+    {
+      "name": "fec-xor-parity-seq8-ack7",
+      "hex": "01030100000000080000000700000000101112131415161718191a1b000102030405060708090a0b0c0d0e0f",
+      "header": {
+        "version": 1,
+        "type": "fec",
+        "flags": 1,
+        "seq": 8,
+        "ackSeq": 7,
+        "ackBits": 0,
+        "nonceHex": "101112131415161718191a1b"
+      },
+      "ciphertextHex": "000102030405060708090a0b0c0d0e0f"
+    },
+    {
+      "name": "ping-seq0-ack42",
+      "hex": "01040000000000000000002a00000000000102030405060708090a0b000102030405060708090a0b0c0d0e0f",
+      "header": {
+        "version": 1,
+        "type": "ping",
+        "flags": 0,
+        "seq": 0,
+        "ackSeq": 42,
+        "ackBits": 0,
+        "nonceHex": "000102030405060708090a0b"
+      },
+      "ciphertextHex": "000102030405060708090a0b0c0d0e0f"
     }
   ],
   "aad": [
@@ -60,6 +88,21 @@
         "nonceHex": "000102030405060708090a0b"
       },
       "aadHex": "010100020000002a000000070000000364656d6f2d73657373696f6e"
+    },
+    {
+      "name": "host-to-viewer-fec-xor",
+      "direction": 1,
+      "sessionId": "demo-session",
+      "header": {
+        "version": 1,
+        "type": "fec",
+        "flags": 1,
+        "seq": 8,
+        "ackSeq": 7,
+        "ackBits": 0,
+        "nonceHex": "101112131415161718191a1b"
+      },
+      "aadHex": "0103010100000008000000070000000064656d6f2d73657373696f6e"
     }
   ],
   "invalid": [

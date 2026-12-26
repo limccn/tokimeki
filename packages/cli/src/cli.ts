@@ -81,6 +81,8 @@ import {
 } from "./onboarding/tokiapi.js";
 import {
   clearHistory,
+  clearLegacyHostIdentity,
+  clearSessionState,
   looksLikeJwt,
   purgeHistory,
   purgeUserConfig,
@@ -409,6 +411,15 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
   if (globalFlags.passcode !== undefined && switchCommand === "non-host") {
     return fail(
       new ConfigError("--passcode is supported for host and attach commands"),
+      2,
+      "config_invalid",
+    );
+  }
+  if (globalFlags.allowSpawn && switchCommand !== "host" && switchCommand !== "help") {
+    return fail(
+      new ConfigError(
+        "--allow-spawn is only supported for host commands (claude, pi, run, host, or an ACP command)",
+      ),
       2,
       "config_invalid",
     );
@@ -1372,8 +1383,11 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       try {
         // Remove the authoritative store first; a corrupt config.json must not
         // prevent host credentials from being purged.
-        purgeStoredCredentials({ homeDir: deps.homeDir, platform });
-        const result = purgeUserConfig({ homeDir: deps.homeDir, platform });
+        const persistOpts = { homeDir: deps.homeDir, platform };
+        purgeStoredCredentials(persistOpts);
+        const result = purgeUserConfig(persistOpts);
+        clearSessionState(persistOpts);
+        clearLegacyHostIdentity(persistOpts);
         stdout.write(`purged credentials in ${result.path}\n`);
         exitCode = 0;
       } catch (error) {

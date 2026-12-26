@@ -143,6 +143,7 @@ export const TransportsCapabilitySchema = z.looseObject({
 export const SessionSecurityCapabilitySchema = z.looseObject({
   passcode: z.number().int().positive().optional(),
 });
+export type SessionSecurityCapability = z.infer<typeof SessionSecurityCapabilitySchema>;
 
 /**
  * Remote child shell spawning capability (v1.2 additive).
@@ -173,6 +174,7 @@ export const PasscodeVerifierSchema = z.looseObject({
   /** base64url-encoded PBKDF2-SHA256 output (32 bytes by default). */
   hash: z.string().min(32).max(64),
 });
+export type PasscodeVerifier = z.infer<typeof PasscodeVerifierSchema>;
 
 export const CapabilitiesSchema = z.looseObject({
   /** Capability schema generation, independent from the wire version. */

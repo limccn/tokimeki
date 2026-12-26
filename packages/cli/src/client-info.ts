@@ -3,7 +3,6 @@ import { readFileSync } from "node:fs";
 import type { ClientDescriptor } from "@limccn/tokimeki-protocol";
 
 import type { HostConfig } from "./config.js";
-import { type ActiveInviteKey, inviteKeyLabel } from "./invite.js";
 
 let cachedVersion: string | null = null;
 
@@ -64,23 +63,4 @@ export function buildViewerConfig(config: ViewerConfigSource): ViewerConfig {
 
 export function formatViewerConfigJson(config: ViewerConfigSource): string {
   return JSON.stringify(buildViewerConfig(config));
-}
-
-/** Lines shown in the host's local F12 invite overlay. */
-export function buildInviteOverlayLines(
-  config: ViewerConfigSource,
-  key: ActiveInviteKey,
-): string[] {
-  const viewer = buildViewerConfig(config);
-  return [
-    `session: ${viewer.session}`,
-    `relay: ${viewer.relayUrl}`,
-    `window: ${viewer.window.cols}x${viewer.window.rows}`,
-    `token: ${viewer.sessionToken}`,
-    "",
-    "viewer config (secret):",
-    JSON.stringify(viewer),
-    "",
-    `c: copy exact JSON    ${inviteKeyLabel(key)}/Esc: close`,
-  ];
 }

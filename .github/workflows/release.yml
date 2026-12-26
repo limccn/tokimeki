@@ -2,6 +2,8 @@ name: Release
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
 
@@ -13,8 +15,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  detect:
+    name: Detect release version
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      should_release: ${{ steps.check.outputs.should_release }}
+      version: ${{ steps.check.outputs.version }}
+      tag: ${{ steps.check.outputs.tag }}
+      create_tag: ${{ steps.check.outputs.create_tag }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Determine release target
+        id: check
+        run: |
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            tag="${GITHUB_REF_NAME}"
+            version="${tag#v}"
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "version=${version}" >> "$GITHUB_OUTPUT"
+            echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+            echo "create_tag=false" >> "$GITHUB_OUTPUT"
+            echo "Tag push detected: releasing ${tag}"
+            exit 0
+          fi
+
+          version="$(node -p "require('./package.json').version")"
+          tag="v${version}"
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "create_tag=true" >> "$GITHUB_OUTPUT"
+
+          if git rev-parse -q --verify "refs/tags/${tag}" >/dev/null; then
+            echo "should_release=false" >> "$GITHUB_OUTPUT"
+            echo "Tag ${tag} already exists; skipping release for this main push."
+          else
+            echo "should_release=true" >> "$GITHUB_OUTPUT"
+            echo "New version ${version} detected on main without tag ${tag}; triggering release."
+          fi
+
   verify:
     name: Verify release
+    needs: detect
+    if: needs.detect.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -26,7 +72,11 @@ jobs:
           cache: npm
       - run: npm ci
       - name: Check tag and version consistency
-        run: node scripts/release/version.mjs check --tag "$GITHUB_REF_NAME"
+        run: node scripts/release/version.mjs check --tag "${{ needs.detect.outputs.tag }}"
+      - name: Check skill hygiene and production dependency audit
+        run: |
+          npm run check:skills
+          npm audit --omit=dev
       - name: Confirm package-lock.json is current
         run: |
           npm install --package-lock-only --ignore-scripts
@@ -49,7 +99,8 @@ jobs:
 
   publish:
     name: Publish packages
-    needs: verify
+    needs: [detect, verify]
+    if: needs.detect.outputs.should_release == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -64,7 +115,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Re-check tag and version consistency
-        run: node scripts/release/version.mjs check --tag "$GITHUB_REF_NAME"
+        run: node scripts/release/version.mjs check --tag "${{ needs.detect.outputs.tag }}"
       - name: Configure npm registry credentials
         env:
           NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
@@ -96,11 +147,20 @@ jobs:
         run: >-
           npm publish --workspace @limccn/tokimeki
           --registry=https://npm.pkg.github.com --access public
-      - name: Create GitHub Release
+      - name: Create tag and GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ needs.detect.outputs.tag }}
+          RELEASE_VERSION: ${{ needs.detect.outputs.version }}
+          CREATE_TAG: ${{ needs.detect.outputs.create_tag }}
         run: |
-          version="${GITHUB_REF_NAME#v}"
-          gh release create "$GITHUB_REF_NAME" \
-            --title "tokimeki ${version}" \
-            --generate-notes
+          if [ "${CREATE_TAG}" = "true" ]; then
+            gh release create "${RELEASE_TAG}" \
+              --target "${GITHUB_SHA}" \
+              --title "tokimeki ${RELEASE_VERSION}" \
+              --generate-notes
+          else
+            gh release create "${RELEASE_TAG}" \
+              --title "tokimeki ${RELEASE_VERSION}" \
+              --generate-notes
+          fi

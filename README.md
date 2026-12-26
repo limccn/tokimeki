@@ -252,7 +252,7 @@ The `0.1.5` CLI adds the user onboarding path:
 - `skills/tokimeki/SKILL.md` with
   `npx skills add limccn/tokimeki --skill tokimeki` (project scope; `-g` for
   global). There is no registry short name. The skill is on `main` and in the
-  release tags; the `v0.1.12` release carries the config-v1/share/tmux updates.
+  release tags; the `v0.1.16` release carries the latest config-v1/share/ACP/spawn and relay/CLI reliability updates.
 - `docs/agent-install.md` has a copy-paste install prompt (skill + CLI +
   doctor).
 - `@limccn/tokimeki-dsh` is an independent DeepSeek Harness plugin with
@@ -273,7 +273,8 @@ The relay accepts:
   `X-Tokimeki-Listener: 1`.
 - Optional **session passcode** via `TOKIMEKI_PASSCODE` (6–128 visible ASCII
   chars). The host sends only a PBKDF2-SHA256 verifier; viewers submit the
-  plaintext and the relay locks verification for 30 s after five failures.
+  plaintext and the relay locks verification per IP (5 failures / 60 s → 60 s
+  lock) with a per-session backstop (50 failures / 60 s → 60 s lock).
   This is separate from the TokiAPI session token (6–8 digits).
 
 [TokiAPI](https://github.com/limccn/TokiAPI) can drive the whole flow:
@@ -294,13 +295,14 @@ e2e harnesses (`scripts/e2e/v1.2-cross-repo.mjs`,
 | `tokimeki codex` / `gemini` / `cursor` / `aider` / `opencode` / `goose` / `amp` / `kimi` / `qoder` / `codebuddy` / `zcode` / `omp` | Host a catalog ACP command (`cursor-agent`, `qodercn`, `qoderclicn`, and `cbc` are aliases) |
 | `tokimeki run -- <cmd...>` | Host any TUI/terminal program |
 | `tokimeki host [cmd]` | Host by first argument; no args = claude |
-| `tokimeki login` | Save a host token to `~/.tokimeki/config.json` |
+| `tokimeki login` | Save a host token to `~/.tokimeki/credentials` and set it active |
+| `tokimeki relay list\|current\|use\|refresh\|remove\|import\|purge` | Manage stored host credentials and active relay index |
 | `tokimeki attach [share-url]` | Attach to a hosted session or redeem a TokiAPI invite |
 | `tokimeki attach --listen` | Watch read-only (no input, ACKs, or resizing) |
 | `tokimeki doctor` | Check PTY, config, and relay connectivity |
 | `tokimeki acp list [--detect]` | List ACP commands and read-only PATH detection |
 | `tokimeki history [list\|remove\|clear\|purge --yes]` | Inspect, clear, or purge saved connections |
-| `tokimeki config purge --yes` | Remove saved credentials; keep relay, namespace, and session |
+| `tokimeki config purge --yes` | Remove saved credentials (`credentials`, `relay.json`, `config.json`) and saved session state |
 
 Full command/env reference: [docs/cli.md](docs/cli.md).
 
@@ -405,7 +407,7 @@ refresh before expiry, and one TURN-provider retry before staying on relay.
 
 ## Status
 
-`0.1.14` — current release. It includes the v1.2 hosted-auth work
+`0.1.16` — current release. It includes the v1.2 hosted-auth work
 (Host/Session JWT, passcode, share-link and web-viewer integration), the
 v1.4 CLI onboarding path/ACP catalog/F12 menu/no-JWT site, the v1.5 agent
 skill plus the independent `@limccn/tokimeki-dsh` plugin, the 0.1.7 security
@@ -414,13 +416,15 @@ per-IP edge limits, opaque-token/passcode lockouts, bounded CLI 429 retries),
 the v1.8 fixed-grid live resize (`display-size` + `display.resize`), the
 post-0.1.9 F12 update, the 0.1.13 ACP expansion and F12 TokiAPI share page,
 the 0.1.14 opt-in remote `spawn-shell` v1.2 support (`--allow-spawn`,
-`TOKIMEKI_TOKIAPI_ORIGIN`, unicast relay routing), and the config-v1/zero-config
+`TOKIMEKI_TOKIAPI_ORIGIN`, unicast relay routing), the 0.1.16 `peer-joined`
+F0/F1 capability restoration, Config v1 / Relay DO / CLI reliability fixes and
+v2 protocol goldens, and the config-v1/zero-config
 surface (anonymous-first host, `tokimeki login`, `tokimeki relay`, `tokimeki host`,
 `--passcode`, default TTY share URL/QR, version 1 envelopes, and agent/harness
 help). Install from
 [npm](https://www.npmjs.com/package/@limccn/tokimeki) (also mirrored to
 GitHub Packages; see [docs/release.md](docs/release.md)) or read the
-[v0.1.14 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.14).
+[v0.1.16 release notes](https://github.com/limccn/tokimeki/releases/tag/v0.1.16).
 P2P direct is best-effort; TURN or the Worker relay is the reliable fallback.
 See [CHANGELOG.md](CHANGELOG.md) and [`CLAUDE.md`](CLAUDE.md) for known
 limitations and the v1.1 feature history.

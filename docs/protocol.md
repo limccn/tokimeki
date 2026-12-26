@@ -172,7 +172,7 @@ v1 的 seq 互通范围是 `0..9007199254740991`（`2^53-1`）。线上字段仍
 - `error.code`：见 §8。
 - `error.message`：1..2048 字符，不得包含 token、TURN credential 或终端内容。
 - `error.details`：任意 JSON，仅用于诊断。
-- `host-exited.exitCode` / `signal`：可为 `null`。`error{code:"host-exited"}` 也可携带同名字段；客户端必须同时处理这两种表示。
+- `host-exited.exitCode` / `signal`：可为 `null`。`error{code:"host_exited"}` 也可携带同名字段；客户端必须同时处理这两种表示。
 - `host-exited` 只接受 host 角色发送，relay 将其广播给所有非 host 客户端；viewer/observer 伪造该消息返回 `invalid_role`。relay 会把最近一次 `host-exited` 持久化到 SessionDO；host 退出后才连接/重连的 viewer 在收到 `welcome` 后会立即收到该事件的重放。新 host 上线时清除旧的退出标记。attach 在 P2P 活动时收到退出通知后可短暂延迟（v1 为 300 ms）以排空 DataChannel 上最后一段输出。
 
 ### 4.3 JSON 中的 u64
@@ -328,15 +328,15 @@ JWT 模式非 disabled 时，`X-Tokimeki-Session` 的三段式值按 **Session J
 
 ### 5.1.2 Session passcode（v1.2-D）
 
-- Host 在 `hello.passcode` 中发送 `{v:1,kdf:"pbkdf2-sha256",salt,iterations,hash}`（passcode 限制为 6..128 个可见 ASCII 字符，排除 `$`/`%`/`!`/`&`/空白/引号，避免 header 与 shell 解析问题）
+- Host 在 `hello.passcode` 中发送 `{v:1,kdf:"pbkdf2-sha256",salt,iterations,hash}`（CLI 限制 passcode 为 6..128 个可见 ASCII 字符，排除 `$`/`%`/`!`/`&`/空白/引号；relay wire 入口校验 6..128 字符）
   （100k iterations、16-byte salt、32-byte hash；relay 接受 10k..200k）。
   明文 passcode 不进入 hello/URL/日志。
 - viewer/listener 通过 `X-Tokimeki-Passcode` 提交；SessionDO 用存储的
   salt/iterations 派生并常量时间比较。缺失 `passcode_required`、错误
   `passcode_invalid`、锁定 `passcode_locked`、host 验证器不一致
   `passcode_mismatch`。
-- v1.7 起锁定分为两级：**per-IP 主锁**（同一 IP + session 60 秒内 5 次失败
-  → 锁该 IP 60 秒）与 **per-session 高阈值兜底**（同一 session 60 秒内 50 次
+- v1.7 起锁定分为两级：**per-IP 主锁**（同一 IP + session 固定 60 秒窗口内 5 次失败
+  → 锁该 IP 60 秒）与 **per-session 高阈值兜底**（同一 session 连续 60 秒不活跃窗口内 50 次
   失败 → 锁整个 session 60 秒，用于限制分布式来源）。per-IP 锁只拒绝该 IP
   的 passcode 尝试，其他 IP 的正常 viewer/listener 不受影响；两种锁都返回
   相同的 `passcode_locked`。正确 passcode 清除 per-IP 与该 session 的失败
@@ -764,7 +764,7 @@ Envelope：
    在 v1.1 F0 可用（仅 P2P 大帧分片/直发快照）。未知 capability 必须忽略，
    不能拒绝连接。
 4. **transport.via**：`host`、`peer:<id>`、`relay` 预留，v1 可忽略。
-5. v1.1 新增控制消息（如 `tunnel.*`、`listener.*`）时，v1 relay 应识别预留命名空间并返回 `not_implemented`，而不是静默丢弃。
+5. 控制消息预留命名空间：v1 解析器当前仅识别 `agent.*` 命名空间并返回 `not_implemented`；其他未知控制消息类型返回 `invalid_message`。
 
 ## 11. Golden fixtures 与跨语言一致性
 
@@ -799,7 +799,7 @@ npm test -- packages/protocol
 - 旧实现必须忽略未知 JSON 字段和未知 capability；不得因未知字段断开连接。
 - v1 的 JSON schema 对已知字段严格校验；对未知字段宽松。
 - 终端 payload 不得被 JSON 化、按行拆分或做文本转码；必须原样传递字节。
-- 终端数据依赖传输层加密（WSS/WebRTC DTLS）；v1 不提供应用层 E2E 加密。v1.1 隧道密钥模型未定，默认不得宣称 relay-blind。
+- 终端数据依赖传输层加密（WSS/WebRTC DTLS）；v1 不提供应用层 E2E 加密。v1.1 F1 隧道默认 `keyMode=session-token` 可被 relay 推导，不得宣称 relay-blind；仅 `shared-secret` 模式在 P2P 路径上对 relay 不可见（见 §7.4）。
 - v1.1 F0 使用 capability-gated `FRAGMENT 0x08` 与 P2P `SNAPSHOT`；未声明分片的 v1 peer 仍走 relay 快照，不会收到 fragment。新增帧类型/可选字段保持 `v: 1`；删除字段、改变既有帧布局或语义才提升主版本。
 - v1.1 F2 将 `listener` 激活为只读 snapshot-only 角色，并新增可选 `peer-joined.role`。未带 `role` 的旧 `peer-joined` 按 viewer 处理；旧 relay 对 listener 返回 `not_implemented`，v1.1 客户端必须报错而非降级。v1.1 relay + pre-v1.1 host 时，host 会把 listener 当 viewer 处理并可能尝试被 relay 拒绝的 P2P 信令；完整 listener 服务需要 v1.1 host。新增可选字段/角色保持 `v: 1`。
 - v1.1 F1 增加 capability-gated `tunnel` 与 P2P-only `TUNNEL 0x06` 内层记录。未声明/不匹配的 peer 不建立隧道，继续 v1 P2P/relay；relay 永不转发 TUNNEL。session-token keyMode 可被 relay 推导，只有 shared-secret 模式可声明 relay-blind。新增可选 capability/帧内层保持 `v: 1`。

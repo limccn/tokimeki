@@ -122,8 +122,15 @@ export function readConfigFile(
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new ConfigError(`${path} must contain a JSON object`);
   }
+  const parsedRecord = parsed as Record<string, unknown>;
+  if ("v" in parsedRecord && parsedRecord.v !== undefined) {
+    throw new ConfigError(`${path}: "v" is not allowed; use "version": 1`);
+  }
+  if (parsedRecord.version !== undefined && parsedRecord.version !== 1) {
+    throw new ConfigError(`${path}: version must be 1 when present`);
+  }
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(parsedRecord)) {
     if (!key.startsWith("TOKIMEKI_")) {
       continue; // unknown keys are ignored
     }

@@ -939,4 +939,17 @@ describe("spawn-shell host config and TOKIMEKI_TOKIAPI_ORIGIN", () => {
       }),
     ).toThrow(ConfigError);
   });
+
+  it("drops unbound storedCredential.tokiapiOrigin with a warning instead of trusting relay.json", () => {
+    const config = loadHostConfig({
+      env: baseHostEnv({ TOKIMEKI_RELAY_URL: "wss://relay.tokiapi.app" }),
+      storedCredential: {
+        shareProvider: "tokiapi",
+        tokiapiOrigin: "https://evil.example",
+      },
+    });
+    expect(config.tokiapiOrigin).toBeNull();
+    expect(config.shareProvider).toBe("none");
+    expect(config.warnings.join("\n")).toContain("stored TokiAPI origin is not bound");
+  });
 });

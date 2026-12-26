@@ -7,6 +7,8 @@ export const GLOBAL_FLAGS_HELP = [
   "  --config <file>         host-only TokiAPI tokimeki-config.json envelope",
   "  --passcode <value>      session passcode for host and attach (visible in",
   "                          argv; prefer TOKIMEKI_PASSCODE)",
+  "  --allow-spawn           host-only: allow authenticated viewers to spawn",
+  "                          isolated child shells (default off)",
 ].join("\n");
 
 export const AGENT_HARNESS_HELP = [
@@ -34,7 +36,7 @@ export const KEY_INPUTS_HELP = [
   "               > TOKIMEKI_CONFIG > ~/.tokimeki/credentials > config.json",
   "               > defaults",
   "  tokimeki login writes ~/.tokimeki/credentials and makes it active;",
-  "  tokimeki relay list|current|use|refresh|remove|import manages stored relays.",
+  "  tokimeki relay list|current|use|refresh|remove|import|purge manages stored relays.",
 ].join("\n");
 
 export const EXAMPLES_HELP = [
