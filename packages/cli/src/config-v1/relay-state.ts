@@ -174,6 +174,9 @@ export function parseRelayState(raw: string, path = RELAY_STATE_FILE_NAME): Rela
     throw new ConfigError(`${path} must contain a JSON object`);
   }
   const record = parsed as Record<string, unknown>;
+  if ("v" in record && record.v !== undefined) {
+    throw new ConfigError(`${path}: "v" is not allowed; use "version": 1`);
+  }
   const version = record.version;
   if (version !== undefined && version !== 1) {
     throw new ConfigError(`${path}: version must be 1 when present`);

@@ -287,7 +287,24 @@ export function setActiveStoredCredential(
       throw new ConfigError(`unknown credential selector: ${selector}`);
     }
     const state = reconcileRelayState(relayState.state, credentials.document.entries);
-    const written = writeRelayStateStore({ ...state, active: entry.selector }, options);
+    const lastUsedAt = new Date(options.now?.() ?? Date.now()).toISOString();
+    const existingMeta = state.entries[entry.selector];
+    const written = writeRelayStateStore(
+      {
+        ...state,
+        active: entry.selector,
+        entries: {
+          ...state.entries,
+          [entry.selector]: {
+            namespace: entry.namespace,
+            relayUrl: entry.relayUrl,
+            ...(existingMeta ?? {}),
+            lastUsedAt,
+          },
+        },
+      },
+      options,
+    );
     return {
       path: written.path,
       warnings: [...credentials.warnings, ...relayState.warnings, ...written.warnings],

@@ -155,10 +155,17 @@ function readJsonObject(
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
     throw new ConfigError(`${path} must contain a JSON object`);
   }
+  const parsedRecord = parsed as Record<string, unknown>;
+  if ("v" in parsedRecord && parsedRecord.v !== undefined) {
+    throw new ConfigError(`${path}: "v" is not allowed; use "version": 1`);
+  }
+  if (parsedRecord.version !== undefined && parsedRecord.version !== 1) {
+    throw new ConfigError(`${path}: version must be 1 when present`);
+  }
   // Existing config files that still hold credentials must already be 0600;
   // never silently chmod or rewrite an insecure file.
   const envLike: Record<string, string> = {};
-  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+  for (const [key, value] of Object.entries(parsedRecord)) {
     if (typeof value === "string") envLike[key] = value;
   }
   assertSecretPermissions(path, stats.mode, envLike, platform);
@@ -201,7 +208,7 @@ function sleepSync(milliseconds: number): void {
 
 /** Serialize writers with an exclusive lockfile next to the target. */
 function withFileLock<T>(targetPath: string, action: () => T): T {
-  const lockPath = `${targetPath}.lock`;
+  const lockPath = targetPath.endsWith(".lock") ? targetPath : `${targetPath}.lock`;
   const deadline = Date.now() + 2_000;
   let fd: number | null = null;
   for (;;) {
@@ -272,8 +279,21 @@ function atomicWriteFile(path: string, content: string, platform: NodeJS.Platfor
     closeSync(fd);
     fd = null;
     // POSIX rename replaces the destination atomically; Windows uses
-    // MOVEFILE_REPLACE_EXISTING via libuv, which also replaces.
-    renameSync(tempPath, path);
+    // MOVEFILE_REPLACE_EXISTING via libuv, which can transiently fail with
+    // EPERM/EBUSY under AV or Search Indexer handles.
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        renameSync(tempPath, path);
+        break;
+      } catch (error) {
+        const code = describeErrorCode(error);
+        if (platform === "win32" && (code === "EPERM" || code === "EBUSY") && attempt < 5) {
+          sleepSync(20);
+          continue;
+        }
+        throw error;
+      }
+    }
     if (platform !== "win32") {
       try {
         const dirFd = openSync(dir, "r");
@@ -678,11 +698,27 @@ export function readHistory(options: PersistOptions = {}): HistoryReadResult {
   } catch {
     throw new ConfigError(`${path} must contain valid JSON`);
   }
-  if (!Array.isArray(parsed)) {
-    throw new ConfigError(`${path} must contain a JSON array`);
+  let rawEntries: unknown[];
+  if (Array.isArray(parsed)) {
+    // Legacy top-level array format (pre-Config v1).
+    rawEntries = parsed;
+  } else if (typeof parsed === "object" && parsed !== null) {
+    const record = parsed as Record<string, unknown>;
+    if ("v" in record && record.v !== undefined) {
+      throw new ConfigError(`${path}: "v" is not allowed; use "version": 1`);
+    }
+    if (record.version !== undefined && record.version !== 1) {
+      throw new ConfigError(`${path}: version must be 1 when present`);
+    }
+    if (!Array.isArray(record.entries)) {
+      throw new ConfigError(`${path} must contain an entries array`);
+    }
+    rawEntries = record.entries;
+  } else {
+    throw new ConfigError(`${path} must contain a JSON object or array`);
   }
   const entries: HistoryEntry[] = [];
-  for (const value of parsed) {
+  for (const value of rawEntries) {
     const entry = normalizeHistoryEntry(value, path);
     if (entry !== null) entries.push(entry);
   }
@@ -714,7 +750,7 @@ function writeHistoryEntriesLocked(
 ): WriteResult {
   const platform = options.platform ?? process.platform;
   const path = historyPath(options);
-  const warnings = atomicWriteJson(path, sortAndLimit(entries), platform);
+  const warnings = atomicWriteJson(path, { version: 1, entries: sortAndLimit(entries) }, platform);
   return { path, warnings };
 }
 

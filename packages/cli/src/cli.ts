@@ -81,6 +81,8 @@ import {
 } from "./onboarding/tokiapi.js";
 import {
   clearHistory,
+  clearLegacyHostIdentity,
+  clearSessionState,
   looksLikeJwt,
   purgeHistory,
   purgeUserConfig,
@@ -1381,8 +1383,11 @@ export async function main(argv: string[] = process.argv, deps: CliDeps = {}): P
       try {
         // Remove the authoritative store first; a corrupt config.json must not
         // prevent host credentials from being purged.
-        purgeStoredCredentials({ homeDir: deps.homeDir, platform });
-        const result = purgeUserConfig({ homeDir: deps.homeDir, platform });
+        const persistOpts = { homeDir: deps.homeDir, platform };
+        purgeStoredCredentials(persistOpts);
+        const result = purgeUserConfig(persistOpts);
+        clearSessionState(persistOpts);
+        clearLegacyHostIdentity(persistOpts);
         stdout.write(`purged credentials in ${result.path}\n`);
         exitCode = 0;
       } catch (error) {
